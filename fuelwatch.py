@@ -39,6 +39,8 @@ HISTORY_PATH = ROOT / "data" / "history.csv"
 SITE_SRC = ROOT / "site"
 
 API_BASE = os.environ.get("FUEL_FINDER_API_BASE", "https://www.fuel-finder.service.gov.uk/api/v1")
+# Address shown in the developer portal's REST API overview; tried if the main one refuses us.
+ALT_API_BASES = ["https://api.fuelfinder.service.gov.uk/v1"]
 POSTCODE_API = os.environ.get("POSTCODE_API_BASE", "https://api.postcodes.io")
 NTFY_BASE = os.environ.get("NTFY_BASE", "https://ntfy.sh")
 USER_AGENT = "Mozilla/5.0 (compatible; PhloydsFuelFinder/2.0; +https://github.com/Phloyd45/Phloyds_Fuel_Finder)"
@@ -118,11 +120,24 @@ class FuelFinder:
         self.client_id = client_id
         self.client_secret = client_secret
         self.token: str | None = None
+        self.base = API_BASE
 
     def _auth(self) -> str:
         if self.token:
             return self.token
-        url = f"{API_BASE}/oauth/generate_access_token"
+        bases = [API_BASE] + ([] if "FUEL_FINDER_API_BASE" in os.environ else ALT_API_BASES)
+        problems = []
+        for base in bases:
+            try:
+                self.token = self._login(base)
+                self.base = base
+                return self.token
+            except RuntimeError as e:
+                problems.append(f"{base}: {e}")
+        raise RuntimeError("Fuel Finder login failed everywhere:\n  " + "\n  ".join(problems))
+
+    def _login(self, base: str) -> str:
+        url = f"{base}/oauth/generate_access_token"
         # The developer portal documents a form-encoded client-credentials request;
         # the JSON body is what earlier versions of the API accepted, kept as a fallback.
         form = urllib.parse.urlencode({
@@ -140,17 +155,16 @@ class FuelFinder:
         if status != 200:
             hint = (" The server refused the request: if the same ID/secret work from your own PC,"
                     " this machine's network is probably being blocked.") if status == 403 else ""
-            raise RuntimeError(f"Fuel Finder login failed ({', '.join(attempts)}): {payload!r}"[:400] + hint)
-        print(f"Logged in to Fuel Finder ({attempts[-1].split('=')[0]} request).")
-        self.token = _unwrap(payload)["access_token"]
-        return self.token
+            raise RuntimeError(f"login refused ({', '.join(attempts)}): {payload!r}"[:300] + hint)
+        print(f"Logged in to Fuel Finder at {base} ({attempts[-1].split('=')[0]} request).")
+        return _unwrap(payload)["access_token"]
 
     def _get_all_batches(self, path: str) -> list[dict]:
         """Fetch every 500-record batch until the API runs out (404 or empty)."""
         results: list[dict] = []
         batch = 1
         while True:
-            url = f"{API_BASE}{path}?" + urllib.parse.urlencode({"batch-number": batch})
+            url = f"{self.base}{path}?" + urllib.parse.urlencode({"batch-number": batch})
             status, payload = _request("GET", url, headers={"Authorization": f"Bearer {self._auth()}"})
             if status == 404:
                 break
