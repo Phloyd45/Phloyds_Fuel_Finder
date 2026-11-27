@@ -41,7 +41,7 @@ SITE_SRC = ROOT / "site"
 API_BASE = os.environ.get("FUEL_FINDER_API_BASE", "https://www.fuel-finder.service.gov.uk/api/v1")
 POSTCODE_API = os.environ.get("POSTCODE_API_BASE", "https://api.postcodes.io")
 NTFY_BASE = os.environ.get("NTFY_BASE", "https://ntfy.sh")
-USER_AGENT = "fuelwatch/2.0"
+USER_AGENT = "Mozilla/5.0 (compatible; PhloydsFuelFinder/2.0; +https://github.com/Phloyd45/Phloyds_Fuel_Finder)"
 
 DEFAULT_WATCHLIST = {
     "postcode": "",
@@ -119,7 +119,9 @@ class FuelFinder:
             body={"client_id": self.client_id, "client_secret": self.client_secret},
         )
         if status != 200:
-            raise RuntimeError(f"Fuel Finder login failed (HTTP {status}): {payload!r}"[:400])
+            hint = (" The server refused the request: if the same ID/secret work from your own PC,"
+                    " this machine's network is probably being blocked.") if status == 403 else ""
+            raise RuntimeError(f"Fuel Finder login failed (HTTP {status}): {payload!r}"[:400] + hint)
         self.token = _unwrap(payload)["access_token"]
         return self.token
 
