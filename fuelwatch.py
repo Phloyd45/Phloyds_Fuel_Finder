@@ -78,6 +78,11 @@ def _request(method: str, url: str, *, body: dict | None = None, headers: dict |
         hdrs["Content-Type"] = "application/json"
     last_err: Exception | None = None
     for attempt in range(retries):
+        # The API allows 100 requests a minute and one at a time; stay comfortably under it.
+        gap = time.monotonic() - _request.last
+        if gap < 0.7:
+            time.sleep(0.7 - gap)
+        _request.last = time.monotonic()
         req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -94,6 +99,9 @@ def _request(method: str, url: str, *, body: dict | None = None, headers: dict |
             last_err = e
             time.sleep(2 ** (attempt + 1))
     raise RuntimeError(f"{method} {url} failed after {retries} attempts: {last_err}")
+
+
+_request.last = 0.0
 
 
 def _unwrap(payload):
@@ -114,14 +122,26 @@ class FuelFinder:
     def _auth(self) -> str:
         if self.token:
             return self.token
-        status, payload = _request(
-            "POST", f"{API_BASE}/oauth/generate_access_token",
-            body={"client_id": self.client_id, "client_secret": self.client_secret},
-        )
+        url = f"{API_BASE}/oauth/generate_access_token"
+        # The developer portal documents a form-encoded client-credentials request;
+        # the JSON body is what earlier versions of the API accepted, kept as a fallback.
+        form = urllib.parse.urlencode({
+            "grant_type": "client_credentials", "client_id": self.client_id,
+            "client_secret": self.client_secret, "scope": "fuelfinder.read",
+        }).encode()
+        attempts = []
+        status, payload = _request("POST", url, data=form,
+                                   headers={"Content-Type": "application/x-www-form-urlencoded"})
+        attempts.append(f"form={status}")
+        if status != 200:
+            status, payload = _request("POST", url, body={"client_id": self.client_id,
+                                                          "client_secret": self.client_secret})
+            attempts.append(f"json={status}")
         if status != 200:
             hint = (" The server refused the request: if the same ID/secret work from your own PC,"
                     " this machine's network is probably being blocked.") if status == 403 else ""
-            raise RuntimeError(f"Fuel Finder login failed (HTTP {status}): {payload!r}"[:400] + hint)
+            raise RuntimeError(f"Fuel Finder login failed ({', '.join(attempts)}): {payload!r}"[:400] + hint)
+        print(f"Logged in to Fuel Finder ({attempts[-1].split('=')[0]} request).")
         self.token = _unwrap(payload)["access_token"]
         return self.token
 
