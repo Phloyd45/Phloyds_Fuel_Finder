@@ -1,0 +1,487 @@
+#!/usr/bin/env python3
+"""Fuel price watcher for the UK Government Fuel Finder API.
+
+Watches the stations listed in watchlist.json (edited from the web app, or by
+hand) and sends a phone notification via ntfy.sh when a watched price changes.
+It also builds the data file the web app uses to search every UK station.
+
+Usage:
+    python fuelwatch.py                    # check prices, alert on changes, save state
+    python fuelwatch.py --site public      # ...and also write the web app into ./public
+    python fuelwatch.py --list             # list watched stations + prices (no alerts)
+    python fuelwatch.py --test-alert       # send a test notification
+
+Credentials come from environment variables:
+    FUEL_FINDER_CLIENT_ID, FUEL_FINDER_CLIENT_SECRET, NTFY_TOPIC
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import math
+import os
+import re
+import shutil
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+WATCHLIST_PATH = ROOT / "watchlist.json"
+STATE_PATH = ROOT / "data" / "state.json"
+HISTORY_PATH = ROOT / "data" / "history.csv"
+SITE_SRC = ROOT / "site"
+
+API_BASE = os.environ.get("FUEL_FINDER_API_BASE", "https://www.fuel-finder.service.gov.uk/api/v1")
+POSTCODE_API = os.environ.get("POSTCODE_API_BASE", "https://api.postcodes.io")
+NTFY_BASE = os.environ.get("NTFY_BASE", "https://ntfy.sh")
+USER_AGENT = "fuelwatch/2.0"
+
+DEFAULT_WATCHLIST = {
+    "postcode": "",
+    "radius_miles": 5,
+    "area_alerts": True,
+    "brands": [],
+    "stations": [],
+    "fuels": ["E10", "B7"],
+    "min_change_pence": 0.1,
+}
+
+# Friendly names for the fuel codes the API returns. Unknown codes are shown as-is.
+FUEL_NAMES = {
+    "E10": "Unleaded (E10)",
+    "E5": "Super unleaded (E5)",
+    "B7": "Diesel (B7)",
+    "B7_STANDARD": "Diesel (B7)",
+    "B7_PREMIUM": "Premium diesel",
+    "SDV": "Premium diesel",
+    "B10": "Diesel (B10)",
+    "HVO": "HVO diesel",
+}
+
+
+# --------------------------------------------------------------------------- HTTP
+
+def _request(method: str, url: str, *, body: dict | None = None, headers: dict | None = None,
+             data: bytes | None = None, retries: int = 3, timeout: int = 60):
+    hdrs = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    if headers:
+        hdrs.update(headers)
+    if body is not None:
+        data = json.dumps(body).encode()
+        hdrs["Content-Type"] = "application/json"
+    last_err: Exception | None = None
+    for attempt in range(retries):
+        req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                raw = resp.read()
+                return resp.status, (json.loads(raw) if raw and raw.strip()[:1] in (b"{", b"[") else raw)
+        except urllib.error.HTTPError as e:
+            if e.code == 429 or e.code >= 500:
+                wait = int(e.headers.get("Retry-After") or 0) or 2 ** (attempt + 1)
+                last_err = e
+                time.sleep(min(wait, 30))
+                continue
+            return e.code, e.read()
+        except (urllib.error.URLError, TimeoutError) as e:
+            last_err = e
+            time.sleep(2 ** (attempt + 1))
+    raise RuntimeError(f"{method} {url} failed after {retries} attempts: {last_err}")
+
+
+def _unwrap(payload):
+    """The API sometimes wraps results in {"data": ...}."""
+    if isinstance(payload, dict) and "data" in payload:
+        return payload["data"]
+    return payload
+
+
+# --------------------------------------------------------------------------- Fuel Finder API
+
+class FuelFinder:
+    def __init__(self, client_id: str, client_secret: str):
+        self.client_id = client_id
+        self.client_secret = client_secret
+        self.token: str | None = None
+
+    def _auth(self) -> str:
+        if self.token:
+            return self.token
+        status, payload = _request(
+            "POST", f"{API_BASE}/oauth/generate_access_token",
+            body={"client_id": self.client_id, "client_secret": self.client_secret},
+        )
+        if status != 200:
+            raise RuntimeError(f"Fuel Finder login failed (HTTP {status}): {payload!r}"[:400])
+        self.token = _unwrap(payload)["access_token"]
+        return self.token
+
+    def _get_all_batches(self, path: str) -> list[dict]:
+        """Fetch every 500-record batch until the API runs out (404 or empty)."""
+        results: list[dict] = []
+        batch = 1
+        while True:
+            url = f"{API_BASE}{path}?" + urllib.parse.urlencode({"batch-number": batch})
+            status, payload = _request("GET", url, headers={"Authorization": f"Bearer {self._auth()}"})
+            if status == 404:
+                break
+            if status == 401:
+                self.token = None  # token expired mid-run; retry this batch once with a new one
+                status, payload = _request("GET", url, headers={"Authorization": f"Bearer {self._auth()}"})
+            if status != 200:
+                raise RuntimeError(f"GET {path} batch {batch} failed (HTTP {status}): {payload!r}"[:400])
+            items = _unwrap(payload) or []
+            if not isinstance(items, list):
+                raise RuntimeError(f"Unexpected response shape from {path}: {str(payload)[:300]}")
+            results.extend(items)
+            if len(items) < 500:
+                break
+            batch += 1
+        return results
+
+    def stations(self) -> list[dict]:
+        return self._get_all_batches("/pfs")
+
+    def prices(self) -> list[dict]:
+        return self._get_all_batches("/pfs/fuel-prices")
+
+
+# --------------------------------------------------------------------------- helpers
+
+def load_watchlist() -> dict:
+    wl = dict(DEFAULT_WATCHLIST)
+    if WATCHLIST_PATH.exists():
+        wl.update(json.loads(WATCHLIST_PATH.read_text()))
+    return wl
+
+
+def norm(s: str | None) -> str:
+    """Normalise a brand/name for matching: 'Sainsbury's' -> 'sainsburys'."""
+    return re.sub(r"[^a-z0-9]", "", (s or "").casefold())
+
+
+def postcode_to_latlon(postcode: str) -> tuple[float, float]:
+    pc = urllib.parse.quote(postcode.strip())
+    status, payload = _request("GET", f"{POSTCODE_API}/postcodes/{pc}")
+    if status != 200:
+        raise RuntimeError(f"Couldn't look up postcode {postcode!r} (HTTP {status})")
+    r = payload["result"]
+    return r["latitude"], r["longitude"]
+
+
+def miles_between(lat1, lon1, lat2, lon2) -> float:
+    r = 3958.8
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = p2 - p1, math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.asin(math.sqrt(a))
+
+
+def to_pence(raw) -> float | None:
+    """Prices arrive as strings like "0139.9000". A few forecourts report pounds (1.399)."""
+    if raw in (None, ""):
+        return None
+    try:
+        p = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if p <= 0:
+        return None
+    if p < 10:  # looks like pounds
+        p *= 100
+    return round(p, 1)
+
+
+def fuel_name(code: str) -> str:
+    return FUEL_NAMES.get(code.upper(), code)
+
+
+def nice_case(s: str) -> str:
+    if not s:
+        return s
+    if s.isupper() or s.islower():
+        return " ".join(w if len(w) <= 3 and w.isupper() and w.isalpha() and w not in ("THE", "AND") else w.capitalize()
+                        for w in s.split())
+    return s
+
+
+def station_label(st: dict) -> str:
+    loc = st.get("location") or {}
+    brand = nice_case(st.get("brand_name") or "")
+    name = nice_case(st.get("trading_name") or st.get("node_id"))
+    town = nice_case(loc.get("city") or "")
+    label = name if (not brand or norm(brand) in norm(name)) else f"{brand} {name}"
+    return f"{label}{', ' + town if town else ''}"
+
+
+def brand_matches(st: dict, brands: list[str]) -> bool:
+    b = norm(st.get("brand_name")) or norm(st.get("trading_name"))
+    return any(norm(want) and (b == norm(want) or b.startswith(norm(want))) for want in brands)
+
+
+def select_stations(wl: dict, all_stations: list[dict]) -> dict[str, dict]:
+    """Return {node_id: station} for the stations to watch.
+
+    A station is watched if it's in the saved `stations` list, or if area alerts are on
+    and it's within `radius_miles` of `postcode` (and matches `brands`, if any are set).
+    """
+    saved = set(wl.get("stations") or [])
+    use_area = bool(wl.get("area_alerts")) and bool((wl.get("postcode") or "").strip() or wl.get("latitude"))
+    lat = lon = None
+    if use_area:
+        lat, lon = wl.get("latitude"), wl.get("longitude")
+        if lat is None or lon is None:
+            lat, lon = postcode_to_latlon(wl["postcode"])
+    brands = [b for b in (wl.get("brands") or []) if b]
+
+    chosen: dict[str, dict] = {}
+    for st in all_stations:
+        if st.get("permanent_closure"):
+            continue
+        loc = st.get("location") or {}
+        try:
+            slat, slon = float(loc["latitude"]), float(loc["longitude"])
+        except (KeyError, TypeError, ValueError):
+            slat = slon = None
+        dist = miles_between(lat, lon, slat, slon) if (use_area and slat is not None) else None
+        in_area = dist is not None and dist <= float(wl.get("radius_miles") or 0) and (not brands or brand_matches(st, brands))
+        if st["node_id"] in saved or in_area:
+            chosen[st["node_id"]] = {**st, "_miles": None if dist is None else round(dist, 1)}
+    return chosen
+
+
+def parse_prices(price_rows: list[dict], fuels: list[str] | None = None,
+                 only: dict | None = None) -> dict[str, dict[str, dict]]:
+    """Return {node_id: {fuel_code: {"pence": x, "updated": ts}}}."""
+    wanted = {f.upper() for f in (fuels or [])}
+    out: dict[str, dict[str, dict]] = {}
+    for row in price_rows:
+        nid = row.get("node_id")
+        if not nid or (only is not None and nid not in only):
+            continue
+        for fp in row.get("fuel_prices") or []:
+            code = (fp.get("fuel_type") or "").upper()
+            if not code or (wanted and code not in wanted):
+                continue
+            pence = to_pence(fp.get("price"))
+            if pence is None:
+                continue
+            out.setdefault(nid, {})[code] = {
+                "pence": pence,
+                "updated": fp.get("price_change_effective_timestamp") or fp.get("price_last_updated"),
+            }
+    return out
+
+
+def diff_prices(old: dict, new: dict, min_change: float) -> list[dict]:
+    changes = []
+    for nid, fuels in new.items():
+        for code, info in fuels.items():
+            before = (old.get(nid) or {}).get(code, {}).get("pence")
+            if before is None:
+                continue  # first time we've seen it: record, don't alert
+            delta = round(info["pence"] - before, 1)
+            if abs(delta) >= min_change:
+                changes.append({"node_id": nid, "fuel": code, "old": before, "new": info["pence"], "delta": delta})
+    return changes
+
+
+def send_ntfy(topic: str, title: str, message: str, *, tags: str = "fuelpump", priority: str = "default",
+              click: str | None = None):
+    headers = {"Title": title.encode("ascii", "ignore").decode(), "Tags": tags,
+               "Priority": priority, "Content-Type": "text/plain; charset=utf-8"}
+    if click:
+        headers["Click"] = click
+    status, payload = _request("POST", f"{NTFY_BASE}/{urllib.parse.quote(topic)}",
+                               data=message.encode(), headers=headers)
+    if status != 200:
+        raise RuntimeError(f"ntfy send failed (HTTP {status}): {payload!r}"[:300])
+
+
+def _miles_txt(st: dict) -> str:
+    return f" ({st['_miles']} mi)" if st.get("_miles") is not None else ""
+
+
+def build_alert(changes: list[dict], watched: dict, prices: dict) -> tuple[str, str, str]:
+    ups = sum(c["delta"] > 0 for c in changes)
+    downs = len(changes) - ups
+    bits = [f"{downs} down"] * bool(downs) + [f"{ups} up"] * bool(ups)
+    title = f"Fuel prices changed: {', '.join(bits)}"
+    lines = []
+    for c in sorted(changes, key=lambda c: (c["fuel"], c["new"])):
+        arrow = "▼" if c["delta"] < 0 else "▲"
+        st = watched[c["node_id"]]
+        lines.append(f"{arrow} {fuel_name(c['fuel'])}: {c['old']:.1f}p → {c['new']:.1f}p "
+                     f"({c['delta']:+.1f}p) at {station_label(st)}{_miles_txt(st)}")
+    for code in sorted({c["fuel"] for c in changes}):
+        best = min(((p[code]["pence"], nid) for nid, p in prices.items() if code in p), default=None)
+        if best:
+            lines.append(f"Cheapest {fuel_name(code)}: {best[0]:.1f}p at {station_label(watched[best[1]])}")
+    tags = ("chart_with_downwards_trend" if downs and not ups
+            else "chart_with_upwards_trend" if ups and not downs else "fuelpump")
+    return title, "\n".join(lines), tags
+
+
+def append_history(rows: list[dict], watched: dict, now: str):
+    new_file = not HISTORY_PATH.exists()
+    HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with open(HISTORY_PATH, "a", newline="") as f:
+        w = csv.writer(f)
+        if new_file:
+            w.writerow(["checked_at", "node_id", "station", "fuel", "old_pence", "new_pence", "change_pence"])
+        for c in rows:
+            w.writerow([now, c["node_id"], station_label(watched[c["node_id"]]), c["fuel"],
+                        c.get("old", ""), c["new"], c.get("delta", "")])
+
+
+def print_table(watched: dict, prices: dict):
+    codes = sorted({code for p in prices.values() for code in p})
+    if not watched:
+        print("No stations are being watched. Set a postcode or save stations in the app.")
+        return
+    print(f"{len(watched)} stations. Fuel codes seen: {', '.join(codes) or 'none'}\n")
+    header = f"{'node_id':<66} {'miles':>5}  {'station':<44}" + "".join(f"{c:>12}" for c in codes)
+    print(header)
+    print("-" * len(header))
+    for nid, st in sorted(watched.items(), key=lambda kv: (kv[1]["_miles"] is None, kv[1]["_miles"] or 0)):
+        row = f"{nid:<66} {'' if st['_miles'] is None else st['_miles']:>5}  {station_label(st)[:44]:<44}"
+        for c in codes:
+            p = prices.get(nid, {}).get(c)
+            row += f"{(f'{p['pence']:.1f}p' if p else '-'):>12}"
+        print(row)
+
+
+# --------------------------------------------------------------------------- web app data
+
+def build_site(out_dir: Path, all_stations: list[dict], price_rows: list[dict], wl: dict, now: str):
+    """Copy the web app into out_dir and write data/stations.json for searching."""
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
+    shutil.copytree(SITE_SRC, out_dir)
+    prices = parse_prices(price_rows)
+    rows = []
+    for st in all_stations:
+        if st.get("permanent_closure"):
+            continue
+        loc = st.get("location") or {}
+        try:
+            lat, lon = round(float(loc["latitude"]), 5), round(float(loc["longitude"]), 5)
+        except (KeyError, TypeError, ValueError):
+            lat = lon = None
+        addr = ", ".join(nice_case(x) for x in (loc.get("address_line_1"), loc.get("address_line_2")) if x)
+        row = {
+            "i": st["node_id"],
+            "n": nice_case(st.get("trading_name") or ""),
+            "b": nice_case(st.get("brand_name") or ""),
+            "a": addr,
+            "t": nice_case(loc.get("city") or ""),
+            "p": (loc.get("postcode") or "").upper(),
+            "y": lat, "x": lon,
+            "f": {c: [v["pence"], (v["updated"] or "")[:16]] for c, v in prices.get(st["node_id"], {}).items()},
+        }
+        if st.get("temporary_closure"):
+            row["c"] = 1
+        if st.get("is_motorway_service_station"):
+            row["m"] = 1
+        if st.get("is_supermarket_service_station"):
+            row["s"] = 1
+        rows.append(row)
+    data_dir = out_dir / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    meta = {
+        "generated_at": now,
+        "repo": os.environ.get("GITHUB_REPOSITORY", ""),
+        "branch": os.environ.get("GITHUB_REF_NAME", "main"),
+        "fuel_names": FUEL_NAMES,
+    }
+    (data_dir / "stations.json").write_text(json.dumps({"meta": meta, "stations": rows}, separators=(",", ":")))
+    (data_dir / "watchlist.json").write_text(json.dumps(wl, indent=2))
+    print(f"Web app written to {out_dir} ({len(rows)} stations).")
+
+
+# --------------------------------------------------------------------------- main
+
+def run_check(wl: dict, watched: dict, price_rows: list[dict], topic: str, now: str, site_url: str | None):
+    prices = parse_prices(price_rows, wl.get("fuels"), only=watched)
+    state = json.loads(STATE_PATH.read_text()) if STATE_PATH.exists() else {}
+    old_prices = state.get("prices", {})
+    changes = diff_prices(old_prices, prices, float(wl.get("min_change_pence") or 0.1))
+
+    new_rows = [{"node_id": n, "fuel": f, "new": i["pence"]}
+                for n, fs in prices.items() for f, i in fs.items() if f not in (old_prices.get(n) or {})]
+    if new_rows:
+        append_history(new_rows, watched, now)
+        print(f"Started watching {len(new_rows)} new prices.")
+    if not old_prices and topic and watched:
+        send_ntfy(topic, "Fuel watcher is running",
+                  f"Watching {len(watched)} stations. You'll get an alert when a price changes.", click=site_url)
+
+    if changes:
+        append_history(changes, watched, now)
+        title, body, tags = build_alert(changes, watched, prices)
+        print(title + "\n" + body)
+        if topic:
+            send_ntfy(topic, title, body, tags=tags, click=site_url)
+        else:
+            print("(NTFY_TOPIC not set, so no notification sent)")
+    elif old_prices:
+        print(f"No changes across {len(watched)} watched stations.")
+
+    # Only keep prices for stations still being watched, so removing a station stops its alerts.
+    merged = {n: {**(old_prices.get(n) or {}), **(prices.get(n) or {})} for n in watched}
+    merged = {n: v for n, v in merged.items() if v}
+    STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    STATE_PATH.write_text(json.dumps({
+        "stations": {n: {"label": station_label(s), "miles": s["_miles"]} for n, s in watched.items()},
+        "prices": merged,
+    }, indent=1, sort_keys=True) + "\n")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--list", action="store_true", help="list watched stations and prices; no alerts or saving")
+    ap.add_argument("--test-alert", action="store_true", help="send a test ntfy notification and exit")
+    ap.add_argument("--site", metavar="DIR", help="also build the web app into DIR")
+    ap.add_argument("--site-url", help="link to open when an alert is tapped")
+    args = ap.parse_args()
+
+    topic = os.environ.get("NTFY_TOPIC", "")
+    if args.test_alert:
+        if not topic:
+            sys.exit("Set NTFY_TOPIC first.")
+        send_ntfy(topic, "Fuel watcher test", "If you can read this, alerts are working.", click=args.site_url)
+        print("Test alert sent.")
+        return 0
+
+    cid, secret = os.environ.get("FUEL_FINDER_CLIENT_ID"), os.environ.get("FUEL_FINDER_CLIENT_SECRET")
+    if not cid or not secret:
+        sys.exit("Set FUEL_FINDER_CLIENT_ID and FUEL_FINDER_CLIENT_SECRET.")
+
+    wl = load_watchlist()
+    api = FuelFinder(cid, secret)
+    all_stations = api.stations()
+    price_rows = api.prices()
+    watched = select_stations(wl, all_stations)
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+    if args.list:
+        print_table(watched, parse_prices(price_rows, wl.get("fuels"), only=watched))
+    elif not watched:
+        print("Nothing to watch yet: set a postcode or save some stations in the app.")
+    else:
+        run_check(wl, watched, price_rows, topic, now, args.site_url)
+
+    if args.site:
+        build_site(Path(args.site).resolve(), all_stations, price_rows, wl, now)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

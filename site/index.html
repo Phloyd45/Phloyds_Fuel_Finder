@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Phloyd's Fuel Finder</title>
+  <meta name="theme-color" content="#0f766e">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⛽</text></svg>">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="top-inner">
+      <div>
+        <h1>⛽ Phloyd's Fuel Finder</h1>
+        <p class="sub" id="updated">Loading prices…</p>
+      </div>
+      <button class="icon-btn" id="settings-btn" aria-label="Settings" title="Settings">⚙︎</button>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button role="tab" class="tab active" data-tab="search" aria-selected="true">Search</button>
+      <button role="tab" class="tab" data-tab="alerts" aria-selected="false">My alerts <span class="badge" id="alert-count">0</span></button>
+    </nav>
+  </header>
+
+  <main>
+    <!-- SEARCH -->
+    <section id="tab-search" class="panel">
+      <div class="controls card">
+        <input id="q" type="search" placeholder="Search station, town or postcode" autocomplete="off">
+        <div class="row">
+          <input id="near" type="text" placeholder="Near postcode, e.g. LS1 1AA" autocomplete="postal-code">
+          <select id="radius" aria-label="Radius">
+            <option value="1">1 mi</option><option value="2">2 mi</option><option value="3">3 mi</option>
+            <option value="5" selected>5 mi</option><option value="10">10 mi</option>
+            <option value="20">20 mi</option><option value="50">50 mi</option>
+          </select>
+          <button class="btn ghost" id="locate" title="Use my location">📍</button>
+        </div>
+        <div class="row">
+          <label class="lbl">Fuel <select id="fuel"></select></label>
+          <label class="lbl">Sort <select id="sort">
+            <option value="price">Cheapest</option>
+            <option value="distance">Nearest</option>
+            <option value="name">Name</option>
+          </select></label>
+        </div>
+        <div class="chips" id="brand-chips" aria-label="Filter by brand"></div>
+        <div class="row between">
+          <span class="muted" id="result-count"></span>
+          <button class="btn" id="alert-search" disabled title="Enter a 'near' postcode first">🔔 Alert me for this search</button>
+        </div>
+        <p class="error" id="near-error" hidden></p>
+      </div>
+      <div id="results" class="results"></div>
+      <button class="btn ghost wide" id="more" hidden>Show more</button>
+    </section>
+
+    <!-- ALERTS -->
+    <section id="tab-alerts" class="panel" hidden>
+      <div class="card">
+        <div class="row between">
+          <h2>Area alerts</h2>
+          <label class="switch"><input type="checkbox" id="wl-area"><span></span></label>
+        </div>
+        <p class="muted small">Alert me when any matching station near this postcode changes price.</p>
+        <div class="row">
+          <input id="wl-postcode" type="text" placeholder="Postcode">
+          <select id="wl-radius" aria-label="Radius">
+            <option value="1">1 mi</option><option value="2">2 mi</option><option value="3">3 mi</option>
+            <option value="5">5 mi</option><option value="10">10 mi</option>
+            <option value="20">20 mi</option><option value="50">50 mi</option>
+          </select>
+        </div>
+        <p class="lbl-block">Only these brands <span class="muted small">(none selected = all brands)</span></p>
+        <div class="chips" id="wl-brands"></div>
+        <p class="muted small" id="area-preview"></p>
+      </div>
+
+      <div class="card">
+        <h2>Fuels to alert on</h2>
+        <div class="chips" id="wl-fuels"></div>
+        <label class="lbl">Ignore changes smaller than
+          <select id="wl-min">
+            <option value="0.1">0.1p</option><option value="0.5">0.5p</option>
+            <option value="1">1p</option><option value="2">2p</option><option value="5">5p</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="card">
+        <h2>Saved stations <span class="muted small" id="saved-count"></span></h2>
+        <p class="muted small">Always watched, wherever they are. Tap ☆ on a search result to add one.</p>
+        <div id="saved" class="results compact"></div>
+      </div>
+    </section>
+  </main>
+
+  <div class="savebar" id="savebar" hidden>
+    <span>Unsaved alert changes</span>
+    <div>
+      <button class="btn ghost" id="discard">Undo</button>
+      <button class="btn primary" id="save">Save</button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" hidden></div>
+
+  <dialog id="settings">
+    <form method="dialog" class="dlg">
+      <h2>Settings</h2>
+      <p class="small">To save alerts straight from this page, paste a GitHub <b>fine-grained personal access token</b>.
+        Limit it to the <b id="repo-name">this</b> repository with <b>Contents: Read and write</b> permission.
+        It is kept only in this browser.</p>
+      <p class="small"><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Create a token on GitHub ↗</a></p>
+      <input id="token" type="password" placeholder="github_pat_…" autocomplete="off">
+      <div class="row between">
+        <button class="btn ghost" value="clear" id="token-clear">Remove token</button>
+        <div>
+          <button class="btn ghost" value="cancel">Cancel</button>
+          <button class="btn primary" value="save" id="token-save">Save</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="manual">
+    <form method="dialog" class="dlg">
+      <h2>Save your alerts</h2>
+      <p class="small">No GitHub token is set, so this page can't save for you. Either add one in ⚙︎ Settings, or copy the text below.
+        Then paste it over the contents of <code>watchlist.json</code> on GitHub and commit.</p>
+      <textarea id="manual-json" rows="10" readonly></textarea>
+      <div class="row between">
+        <button class="btn ghost" type="button" id="copy-json">Copy</button>
+        <div>
+          <a class="btn ghost" id="edit-link" target="_blank" rel="noopener">Open watchlist.json ↗</a>
+          <button class="btn primary" value="close">Done</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>

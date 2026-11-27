@@ -1,2 +1,72 @@
-# Phloyds_Fuel_Finder
-Fuel price change notification.
+# Phloyd's Fuel Finder
+
+Search every UK petrol station's live prices, filter by brand (Esso, Tesco,
+Shell…), and get a phone notification when prices change at the stations you
+care about. Prices come from the UK Government **Fuel Finder** API.
+
+- **Web app:** `https://phloyd45.github.io/Phloyds_Fuel_Finder/`
+  (GitHub Pages, rebuilt every 30 minutes)
+- **Alerts:** a GitHub Actions job checks prices every 30 minutes from 06:00 to 23:00 UK time and
+  sends changes to your phone through the free **ntfy** app
+- **History:** every change is logged in `data/history.csv`
+
+## Using the app
+
+**Search tab**
+- Type a station name, town or postcode, and/or enter a **Near** postcode with a
+  radius (or tap 📍 to use your location).
+- Tap brand chips to show only those brands. Pick a fuel and sort by cheapest or nearest.
+- Tap **☆ Watch** on any station to get alerts for it.
+- Tap **🔔 Alert me for this search** to get alerts for every station in that
+  area and those brands.
+
+**My alerts tab:** change the area, brands, fuels and the smallest change
+worth alerting on, and remove saved stations. Press **Save** when you're done.
+
+Saving writes `watchlist.json` in this repo, so the page needs a GitHub token once
+(⚙︎ Settings). Create a
+[fine-grained token](https://github.com/settings/personal-access-tokens/new) with
+access to **only this repository** and **Contents: Read and write**. The token
+stays in your browser only. Without a token, Save shows the text to paste into
+`watchlist.json` yourself.
+
+## One-time setup
+
+1. **Phone alerts:** install the ntfy app and subscribe to a hard-to-guess topic,
+   e.g. `fuel-7f3k9q2x`. Anyone who knows the name can read it.
+2. **Secrets:** go to *Settings → Secrets and variables → Actions → New repository secret*
+   and add `FUEL_FINDER_CLIENT_ID`, `FUEL_FINDER_CLIENT_SECRET` and `NTFY_TOPIC`.
+3. **Pages:** go to *Settings → Pages → Build and deployment → Source* and choose
+   **GitHub Actions**.
+4. **Run it:** go to *Actions → Check fuel prices → Run workflow* (mode `check`). After a
+   minute the web app is live. Use mode `test-alert` to check notifications reach your phone.
+
+## watchlist.json
+
+```json
+{
+  "postcode": "LS1 1AA",       // centre of the alert area
+  "radius_miles": 5,
+  "area_alerts": true,         // false = only alert on saved stations
+  "brands": ["Esso", "Tesco"], // [] = every brand in the area
+  "stations": [],              // node_ids that are always watched
+  "fuels": ["E10", "B7"],      // [] = every fuel
+  "min_change_pence": 0.1
+}
+```
+
+## Running locally
+
+```bash
+export FUEL_FINDER_CLIENT_ID=... FUEL_FINDER_CLIENT_SECRET=... NTFY_TOPIC=...
+python3 fuelwatch.py --list            # what's being watched
+python3 fuelwatch.py --site public     # check prices + build the app into ./public
+```
+
+Needs Python 3.11 or newer. It has no other dependencies.
+
+## Notes
+
+- GitHub pauses scheduled workflows after 60 days with no repo activity. Price
+  changes are committed, which normally keeps it active. If it does pause, re-enable it on the Actions tab.
+- The first time a station is watched, its price is recorded quietly. Alerts start from the next change.

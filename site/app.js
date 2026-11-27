@@ -1,0 +1,468 @@
+"use strict";
+
+// ---------------------------------------------------------------- state
+const S = {
+  stations: [],          // compact rows from data/stations.json
+  byId: new Map(),
+  meta: {},
+  fuelCodes: [],
+  brands: [],            // [{name, key, count}]
+  selBrands: new Set(),  // brand keys selected in search
+  near: null,            // {lat, lon, label}
+  shown: 60,
+  wl: null,              // watchlist being edited
+  wlSaved: null,         // JSON string of last saved watchlist
+  wlSha: null,
+};
+const PAGE = 60;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const norm = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} },
+};
+
+const DEFAULT_WL = { postcode: "", radius_miles: 5, area_alerts: true, brands: [], stations: [], fuels: ["E10", "B7"], min_change_pence: 0.1 };
+const fuelName = (c) => (S.meta.fuel_names || {})[c] || c;
+const shortFuel = (c) => fuelName(c).replace(/\s*\(.*\)/, "");
+
+function miles(lat1, lon1, lat2, lon2) {
+  const r = 3958.8, rad = Math.PI / 180;
+  const dp = (lat2 - lat1) * rad, dl = (lon2 - lon1) * rad;
+  const a = Math.sin(dp / 2) ** 2 + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dl / 2) ** 2;
+  return 2 * r * Math.asin(Math.sqrt(a));
+}
+
+function ago(ts) {
+  if (!ts) return "";
+  const t = Date.parse(ts.length <= 16 ? ts + "Z" : ts);
+  if (isNaN(t)) return "";
+  const m = Math.round((Date.now() - t) / 60000);
+  if (m < 60) return `${Math.max(m, 0)}m ago`;
+  const h = Math.round(m / 60);
+  if (h < 48) return `${h}h ago`;
+  return `${Math.round(h / 24)}d ago`;
+}
+
+function toast(msg, ms = 2800) {
+  const t = $("toast");
+  t.textContent = msg; t.hidden = false;
+  clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), ms);
+}
+
+async function geocode(text) {
+  const q = text.trim();
+  if (!q) return null;
+  let r = await fetch(`https://api.postcodes.io/postcodes/${encodeURIComponent(q)}`);
+  if (r.ok) { const j = await r.json(); return { lat: j.result.latitude, lon: j.result.longitude, label: j.result.postcode }; }
+  r = await fetch(`https://api.postcodes.io/outcodes/${encodeURIComponent(q.replace(/\s+/g, ""))}`);
+  if (r.ok) { const j = await r.json(); return { lat: j.result.latitude, lon: j.result.longitude, label: j.result.outcode }; }
+  throw new Error(`Couldn't find postcode "${q}"`);
+}
+
+// ---------------------------------------------------------------- loading
+async function load() {
+  try {
+    const r = await fetch("data/stations.json", { cache: "no-cache" });
+    if (!r.ok) throw new Error(r.status);
+    const j = await r.json();
+    S.meta = j.meta || {};
+    S.stations = j.stations || [];
+  } catch (e) {
+    $("updated").textContent = "No price data yet. It appears after the first scheduled run.";
+  }
+  for (const s of S.stations) {
+    s.k = norm(s.b || s.n);
+    s.h = `${s.n} ${s.b} ${s.a} ${s.t} ${s.p} ${s.p.replace(/\s/g, "")}`.toLowerCase();
+    S.byId.set(s.i, s);
+  }
+  const codes = new Map();
+  const brands = new Map();
+  for (const s of S.stations) {
+    for (const c in s.f) codes.set(c, (codes.get(c) || 0) + 1);
+    if (s.b) {
+      const k = norm(s.b);
+      const e = brands.get(k) || { name: s.b, key: k, count: 0 };
+      e.count++; brands.set(k, e);
+    }
+  }
+  S.fuelCodes = [...codes.entries()].sort((a, b) => b[1] - a[1]).map(([c]) => c);
+  S.brands = [...brands.values()].sort((a, b) => b.count - a.count);
+  if (S.meta.generated_at) {
+    $("updated").textContent = `${S.stations.length.toLocaleString()} UK stations · prices updated ${ago(S.meta.generated_at)}`;
+  }
+  $("repo-name").textContent = S.meta.repo || "this";
+
+  // Fuel selector
+  const pref = store.get("fuel");
+  $("fuel").innerHTML = S.fuelCodes.map((c) => `<option value="${esc(c)}">${esc(fuelName(c))}</option>`).join("");
+  if (pref && S.fuelCodes.includes(pref)) $("fuel").value = pref;
+
+  await loadWatchlist();
+  restoreSearch();
+  renderBrandChips();
+  renderAlerts();
+  await applyNear();
+}
+
+async function loadWatchlist() {
+  let wl = null;
+  const repo = S.meta.repo, branch = S.meta.branch || "main";
+  if (repo) {
+    try {
+      const headers = { Accept: "application/vnd.github+json" };
+      const tok = store.get("gh_token");
+      if (tok) headers.Authorization = `Bearer ${tok}`;
+      const r = await fetch(`https://api.github.com/repos/${repo}/contents/watchlist.json?ref=${encodeURIComponent(branch)}`, { headers, cache: "no-store" });
+      if (r.ok) {
+        const j = await r.json();
+        S.wlSha = j.sha;
+        wl = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(j.content.replace(/\n/g, "")), (c) => c.charCodeAt(0))));
+      }
+    } catch {}
+  }
+  if (!wl) {
+    try { const r = await fetch("data/watchlist.json", { cache: "no-cache" }); if (r.ok) wl = await r.json(); } catch {}
+  }
+  S.wl = { ...DEFAULT_WL, ...(wl || {}) };
+  S.wlSaved = JSON.stringify(S.wl);
+}
+
+// ---------------------------------------------------------------- search
+function restoreSearch() {
+  $("q").value = store.get("q") || "";
+  $("near").value = store.get("near") || "";
+  $("radius").value = store.get("radius") || "5";
+  $("sort").value = store.get("sort") || "price";
+  try { S.selBrands = new Set(JSON.parse(store.get("brands") || "[]")); } catch {}
+}
+
+function saveSearch() {
+  store.set("q", $("q").value);
+  store.set("near", $("near").value);
+  store.set("radius", $("radius").value);
+  store.set("sort", $("sort").value);
+  store.set("fuel", $("fuel").value);
+  store.set("brands", JSON.stringify([...S.selBrands]));
+}
+
+function brandChipHtml(b, pressed, showCount = true) {
+  return `<button class="chip" data-key="${esc(b.key)}" aria-pressed="${pressed}">${esc(b.name)}${showCount ? `<span class="n">${b.count}</span>` : ""}</button>`;
+}
+
+function renderBrandChips() {
+  const top = S.brands.slice(0, 16);
+  const extra = S.brands.filter((b) => S.selBrands.has(b.key) && !top.includes(b));
+  $("brand-chips").innerHTML = [...top, ...extra].map((b) => brandChipHtml(b, S.selBrands.has(b.key))).join("");
+}
+
+async function applyNear() {
+  const txt = $("near").value.trim();
+  $("near-error").hidden = true;
+  if (!txt) { S.near = null; }
+  else if (!S.near || S.near.query !== txt) {
+    try { S.near = { ...(await geocode(txt)), query: txt }; }
+    catch (e) { S.near = null; $("near-error").textContent = e.message; $("near-error").hidden = false; }
+  }
+  $("alert-search").disabled = !S.near;
+  $("alert-search").title = S.near ? "Get notified when prices change at these stations" : "Enter a 'near' postcode first";
+  S.shown = PAGE;
+  renderResults();
+}
+
+function filtered() {
+  const q = $("q").value.trim().toLowerCase();
+  const terms = q ? q.split(/\s+/) : [];
+  const radius = Number($("radius").value);
+  const fuel = $("fuel").value;
+  const out = [];
+  for (const s of S.stations) {
+    if (S.selBrands.size && !S.selBrands.has(s.k)) continue;
+    if (terms.length && !terms.every((t) => s.h.includes(t))) continue;
+    let d = null;
+    if (S.near) {
+      if (s.y == null) continue;
+      d = miles(S.near.lat, S.near.lon, s.y, s.x);
+      if (d > radius) continue;
+    }
+    out.push({ s, d, price: s.f[fuel] ? s.f[fuel][0] : Infinity });
+  }
+  const sort = $("sort").value;
+  if (sort === "distance" && S.near) out.sort((a, b) => a.d - b.d);
+  else if (sort === "name") out.sort((a, b) => a.s.n.localeCompare(b.s.n));
+  else out.sort((a, b) => a.price - b.price || (a.d ?? 0) - (b.d ?? 0));
+  return out;
+}
+
+function stationCard({ s, d }, best, fuel) {
+  const saved = S.wl.stations.includes(s.i);
+  const brand = s.b && !norm(s.n).includes(norm(s.b)) ? `<div class="st-brand">${esc(s.b)}</div>` : "";
+  const codes = Object.keys(s.f).sort((a, b) => (a === fuel ? -1 : b === fuel ? 1 : S.fuelCodes.indexOf(a) - S.fuelCodes.indexOf(b)));
+  const prices = codes.map((c) => {
+    const [p, ts] = s.f[c];
+    const cls = ["price", c === fuel ? "sel" : "", c === fuel && best[c] === p ? "best" : ""].join(" ");
+    return `<div class="${cls}" title="${esc(fuelName(c))}"><small>${esc(shortFuel(c))}</small><b>${p.toFixed(1)}p</b><small>${esc(ago(ts))}</small></div>`;
+  }).join("") || `<span class="muted small">No prices reported</span>`;
+  const tags = [
+    d != null ? `<span>${d.toFixed(1)} mi</span>` : "",
+    s.s ? "<span>Supermarket</span>" : "",
+    s.m ? "<span>Motorway</span>" : "",
+    s.c ? `<span class="closed">Temporarily closed</span>` : "",
+  ].join("");
+  return `<article class="st">
+    <div><div class="st-name">${esc(s.n || s.b)}</div>${brand}</div>
+    <button class="star ${saved ? "on" : ""}" data-id="${esc(s.i)}" aria-pressed="${saved}">${saved ? "★ Watching" : "☆ Watch"}</button>
+    <div class="st-addr">${esc([s.a, s.t, s.p].filter(Boolean).join(", "))}</div>
+    <div class="st-tags">${tags}</div>
+    <div class="prices">${prices}</div>
+  </article>`;
+}
+
+function bestPrices(items) {
+  const best = {};
+  for (const { s } of items) for (const c in s.f) if (!(c in best) || s.f[c][0] < best[c]) best[c] = s.f[c][0];
+  return best;
+}
+
+function renderResults() {
+  saveSearch();
+  const items = filtered();
+  const fuel = $("fuel").value;
+  const best = bestPrices(items);
+  const q = $("q").value.trim();
+  if (!S.stations.length) {
+    $("results").innerHTML = `<div class="empty">No station data yet.</div>`;
+  } else if (!q && !S.near && !S.selBrands.size) {
+    $("results").innerHTML = `<div class="empty">Search for a station or town, or enter a postcode to see what's nearby.</div>`;
+    $("result-count").textContent = "";
+    $("more").hidden = true;
+    return;
+  } else if (!items.length) {
+    $("results").innerHTML = `<div class="empty">No stations match.</div>`;
+  } else {
+    $("results").innerHTML = items.slice(0, S.shown).map((it) => stationCard(it, best, fuel)).join("");
+  }
+  const cheapest = best[fuel];
+  $("result-count").textContent = `${items.length.toLocaleString()} station${items.length === 1 ? "" : "s"}` +
+    (cheapest != null && isFinite(cheapest) ? ` · cheapest ${shortFuel(fuel)} ${cheapest.toFixed(1)}p` : "");
+  $("more").hidden = items.length <= S.shown;
+}
+
+// ---------------------------------------------------------------- alerts tab
+function areaMatches() {
+  return new Promise(async (resolve) => {
+    const wl = S.wl;
+    if (!wl.area_alerts || !wl.postcode) return resolve(null);
+    try {
+      const g = await geocode(wl.postcode);
+      const keys = new Set(wl.brands.map(norm));
+      let n = 0;
+      for (const s of S.stations) {
+        if (s.y == null) continue;
+        if (keys.size && ![...keys].some((k) => s.k === k || s.k.startsWith(k))) continue;
+        if (miles(g.lat, g.lon, s.y, s.x) <= wl.radius_miles) n++;
+      }
+      resolve(n);
+    } catch { resolve(-1); }
+  });
+}
+
+async function renderAlerts() {
+  const wl = S.wl;
+  $("wl-area").checked = !!wl.area_alerts;
+  $("wl-postcode").value = wl.postcode || "";
+  const rad = String(wl.radius_miles);
+  if (![...$("wl-radius").options].some((o) => o.value === rad)) $("wl-radius").add(new Option(`${rad} mi`, rad));
+  $("wl-radius").value = rad;
+  const min = String(wl.min_change_pence);
+  if (![...$("wl-min").options].some((o) => o.value === min)) $("wl-min").add(new Option(`${min}p`, min));
+  $("wl-min").value = min;
+
+  const sel = new Set(wl.brands.map(norm));
+  const known = S.brands.slice(0, 24);
+  const extras = wl.brands.filter((b) => !known.some((k) => k.key === norm(b))).map((b) => ({ name: b, key: norm(b), count: 0 }));
+  $("wl-brands").innerHTML = [...known, ...extras].map((b) => brandChipHtml(b, sel.has(b.key), false)).join("");
+
+  const codes = [...new Set([...S.fuelCodes, ...wl.fuels])];
+  $("wl-fuels").innerHTML = codes.map((c) =>
+    `<button class="chip" data-code="${esc(c)}" aria-pressed="${wl.fuels.includes(c)}">${esc(fuelName(c))}</button>`).join("")
+    || `<span class="muted small">Fuel types appear once price data has loaded.</span>`;
+
+  for (const el of [$("wl-postcode").parentElement, $("wl-brands")]) el.style.opacity = wl.area_alerts ? 1 : 0.5;
+
+  const saved = wl.stations.map((id) => S.byId.get(id) || { i: id, n: "Unknown station", b: "", a: id, t: "", p: "", f: {} });
+  $("saved-count").textContent = saved.length ? `(${saved.length})` : "";
+  $("saved").innerHTML = saved.length
+    ? saved.map((s) => stationCard({ s, d: null }, {}, wl.fuels[0])).join("")
+    : `<div class="empty small">No saved stations yet.</div>`;
+
+  const total = new Set(wl.stations).size;
+  $("alert-count").textContent = total + (wl.area_alerts && wl.postcode ? "+" : "");
+  updateSavebar();
+
+  const preview = $("area-preview");
+  if (!wl.area_alerts) preview.textContent = "Area alerts are off.";
+  else if (!wl.postcode) preview.textContent = "Enter a postcode to turn on area alerts.";
+  else {
+    preview.textContent = "Counting stations…";
+    const n = await areaMatches();
+    preview.textContent = n == null ? "" : n < 0 ? "Couldn't find that postcode." : `${n} station${n === 1 ? "" : "s"} match right now.`;
+  }
+}
+
+function dirty() { return JSON.stringify(S.wl) !== S.wlSaved; }
+function updateSavebar() { $("savebar").hidden = !dirty(); }
+function changed() { renderAlerts(); renderResults(); }
+
+function toggleStation(id) {
+  const i = S.wl.stations.indexOf(id);
+  if (i >= 0) S.wl.stations.splice(i, 1); else S.wl.stations.push(id);
+  toast(i >= 0 ? "Removed from alerts. Tap Save to keep the change." : "Added to alerts. Tap Save to keep the change.");
+  changed();
+}
+
+function alertForSearch() {
+  if (!S.near) return;
+  S.wl.area_alerts = true;
+  S.wl.postcode = S.near.label || $("near").value.trim();
+  S.wl.radius_miles = Number($("radius").value);
+  S.wl.brands = S.brands.filter((b) => S.selBrands.has(b.key)).map((b) => b.name);
+  const fuel = $("fuel").value;
+  if (fuel && !S.wl.fuels.includes(fuel)) S.wl.fuels.push(fuel);
+  changed();
+  const br = S.wl.brands.length ? ` ${S.wl.brands.join(", ")}` : "";
+  toast(`Area alert set:${br} stations within ${S.wl.radius_miles} mi of ${S.wl.postcode}. Tap Save to keep it.`, 4000);
+}
+
+function utf8b64(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = ""; bytes.forEach((b) => (bin += String.fromCharCode(b)));
+  return btoa(bin);
+}
+
+async function save() {
+  const body = JSON.stringify(S.wl, null, 2) + "\n";
+  const tok = store.get("gh_token");
+  const repo = S.meta.repo, branch = S.meta.branch || "main";
+  if (!tok || !repo) {
+    $("manual-json").value = body;
+    $("edit-link").href = repo ? `https://github.com/${repo}/edit/${branch}/watchlist.json` : "#";
+    $("manual").showModal();
+    return;
+  }
+  $("save").disabled = true; $("save").textContent = "Saving…";
+  try {
+    const url = `https://api.github.com/repos/${repo}/contents/watchlist.json`;
+    const headers = { Accept: "application/vnd.github+json", Authorization: `Bearer ${tok}` };
+    // Always fetch the latest sha so we don't fail when the file changed elsewhere.
+    const cur = await fetch(`${url}?ref=${encodeURIComponent(branch)}`, { headers, cache: "no-store" });
+    const sha = cur.ok ? (await cur.json()).sha : undefined;
+    const r = await fetch(url, {
+      method: "PUT", headers,
+      body: JSON.stringify({ message: "Update fuel alerts from the app", content: utf8b64(body), sha, branch }),
+    });
+    if (!r.ok) {
+      const e = await r.json().catch(() => ({}));
+      throw new Error(r.status === 401 || r.status === 403 ? "GitHub rejected the token. Check it has Contents: write on this repo." : (e.message || `HTTP ${r.status}`));
+    }
+    S.wlSha = (await r.json()).content?.sha;
+    S.wlSaved = JSON.stringify(S.wl);
+    updateSavebar();
+    toast("Saved ✓ Alerts update within a minute or two.");
+  } catch (e) {
+    toast(`Couldn't save: ${e.message}`, 6000);
+  } finally {
+    $("save").disabled = false; $("save").textContent = "Save";
+  }
+}
+
+// ---------------------------------------------------------------- events
+function wire() {
+  document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => {
+    document.querySelectorAll(".tab").forEach((x) => { x.classList.toggle("active", x === t); x.setAttribute("aria-selected", x === t); });
+    $("tab-search").hidden = t.dataset.tab !== "search";
+    $("tab-alerts").hidden = t.dataset.tab !== "alerts";
+    store.set("tab", t.dataset.tab);
+    window.scrollTo(0, 0);
+  }));
+
+  let qt;
+  $("q").addEventListener("input", () => { clearTimeout(qt); qt = setTimeout(() => { S.shown = PAGE; renderResults(); }, 150); });
+  $("near").addEventListener("change", applyNear);
+  $("near").addEventListener("keydown", (e) => { if (e.key === "Enter") $("near").blur(); });
+  for (const id of ["radius", "fuel", "sort"]) $(id).addEventListener("change", () => { S.shown = PAGE; renderResults(); });
+  $("more").addEventListener("click", () => { S.shown += PAGE; renderResults(); });
+
+  $("locate").addEventListener("click", () => {
+    if (!navigator.geolocation) return toast("Location isn't available in this browser.");
+    navigator.geolocation.getCurrentPosition(async (pos) => {
+      const { latitude: lat, longitude: lon } = pos.coords;
+      let label = "";
+      try {
+        const r = await fetch(`https://api.postcodes.io/postcodes?lon=${lon}&lat=${lat}&limit=1`);
+        label = (await r.json()).result?.[0]?.postcode || "";
+      } catch {}
+      $("near").value = label || `${lat.toFixed(4)},${lon.toFixed(4)}`;
+      S.near = { lat, lon, label, query: $("near").value };
+      $("near-error").hidden = true;
+      $("alert-search").disabled = !label;
+      S.shown = PAGE; renderResults();
+    }, () => toast("Couldn't get your location."), { timeout: 10000 });
+  });
+
+  $("brand-chips").addEventListener("click", (e) => {
+    const c = e.target.closest(".chip"); if (!c) return;
+    const k = c.dataset.key;
+    S.selBrands.has(k) ? S.selBrands.delete(k) : S.selBrands.add(k);
+    c.setAttribute("aria-pressed", S.selBrands.has(k));
+    S.shown = PAGE; renderResults();
+  });
+
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest(".star"); if (b) toggleStation(b.dataset.id);
+  });
+  $("alert-search").addEventListener("click", alertForSearch);
+
+  // Alerts tab
+  $("wl-area").addEventListener("change", (e) => { S.wl.area_alerts = e.target.checked; changed(); });
+  $("wl-postcode").addEventListener("change", (e) => { S.wl.postcode = e.target.value.trim().toUpperCase(); changed(); });
+  $("wl-radius").addEventListener("change", (e) => { S.wl.radius_miles = Number(e.target.value); changed(); });
+  $("wl-min").addEventListener("change", (e) => { S.wl.min_change_pence = Number(e.target.value); changed(); });
+  $("wl-brands").addEventListener("click", (e) => {
+    const c = e.target.closest(".chip"); if (!c) return;
+    const k = c.dataset.key;
+    const i = S.wl.brands.findIndex((b) => norm(b) === k);
+    if (i >= 0) S.wl.brands.splice(i, 1);
+    else S.wl.brands.push((S.brands.find((b) => b.key === k) || { name: c.textContent }).name);
+    changed();
+  });
+  $("wl-fuels").addEventListener("click", (e) => {
+    const c = e.target.closest(".chip"); if (!c) return;
+    const code = c.dataset.code, i = S.wl.fuels.indexOf(code);
+    if (i >= 0) S.wl.fuels.splice(i, 1); else S.wl.fuels.push(code);
+    changed();
+  });
+
+  $("save").addEventListener("click", save);
+  $("discard").addEventListener("click", () => { S.wl = JSON.parse(S.wlSaved); changed(); });
+  window.addEventListener("beforeunload", (e) => { if (dirty()) { e.preventDefault(); e.returnValue = ""; } });
+
+  // Settings
+  $("settings-btn").addEventListener("click", () => { $("token").value = store.get("gh_token") || ""; $("settings").showModal(); });
+  $("settings").addEventListener("close", () => {
+    const v = $("settings").returnValue;
+    if (v === "save") { store.set("gh_token", $("token").value.trim() || null); toast("Token saved in this browser."); }
+    if (v === "clear") { store.set("gh_token", null); toast("Token removed."); }
+  });
+  $("copy-json").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText($("manual-json").value); toast("Copied."); }
+    catch { $("manual-json").select(); }
+  });
+
+  const tab = store.get("tab");
+  if (tab === "alerts") document.querySelector('.tab[data-tab="alerts"]').click();
+}
+
+wire();
+load();

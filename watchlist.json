@@ -1,0 +1,9 @@
+{
+  "postcode": "",
+  "radius_miles": 5,
+  "area_alerts": true,
+  "brands": [],
+  "stations": [],
+  "fuels": ["E10", "B7"],
+  "min_change_pence": 0.1
+}
