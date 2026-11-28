@@ -27,6 +27,13 @@
       "fuel": "E10",
       "type": "off",
       "pence": 2
+    },
+    {
+      "brand": "Esso",
+      "fuel": "B7_STANDARD",
+      "type": "price_ex",
+      "pence": 137.21,
+      "until": "2026-12-06"
     }
   ],
   "push": [
@@ -37,6 +44,15 @@
         "auth": "aCAeh67pn1S46YfL4hXv8w"
       },
       "device": "Chrome on Windows",
+      "added": "2026-11-28"
+    },
+    {
+      "endpoint": "https://fcm.googleapis.com/fcm/send/cdg5PNK2SJA:APA91bFiM4HQ07He9tbaSg8gx3EQ0nPvNY11CqZRu7kFNcPpgMz1rblysOADwYkyaXG8lTPEy_zaYKB12RDl2SYMX3sQ0ziSkXUWsiT1UTCxV7HfTv9SLFyIaQQgAAyQw5xhAllthjKw",
+      "keys": {
+        "p256dh": "BFvoNhFIDfl7_sGzDr_uDC9GL5qADOJio_O3nUY1yUQuwZM_pJ25VgnRbnRbB-kJWAoV5hG2y-2mmG0-aLZDi_E",
+        "auth": "WbrHBfdt09mGUPY5WpVWew"
+      },
+      "device": "Chrome on Linux",
       "added": "2026-11-28"
     }
   ]
