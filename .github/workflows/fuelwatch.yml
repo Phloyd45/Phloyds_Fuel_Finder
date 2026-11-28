@@ -41,6 +41,8 @@ jobs:
       SITE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
     steps:
       - uses: actions/checkout@v4
+      - name: Make sure the web push library is installed
+        run: python3 -c "import cryptography" 2>/dev/null || (sudo -n apt-get update -qq && sudo -n apt-get install -y -qq python3-cryptography) || echo "::warning::Couldn't install python3-cryptography; web push is off"
       - name: Send test alert
         if: ${{ inputs.mode == 'test-alert' }}
         run: python3 fuelwatch.py --test-alert --site-url "$SITE_URL"

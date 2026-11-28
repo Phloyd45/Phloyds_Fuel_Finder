@@ -326,6 +326,7 @@ function areaMatches() {
 
 async function renderAlerts() {
   const wl = S.wl;
+  renderPush();
   $("wl-area").checked = !!wl.area_alerts;
   $("wl-postcode").value = wl.postcode || "";
   const rad = String(wl.radius_miles);
@@ -365,6 +366,91 @@ async function renderAlerts() {
     const n = await areaMatches();
     preview.textContent = n == null ? "" : n < 0 ? "Couldn't find that postcode." : `${n} station${n === 1 ? "" : "s"} match right now.`;
   }
+}
+
+// ---------------------------------------------------------------- web push
+const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+
+function b64uToBytes(s) {
+  const b = atob(s.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (s.length % 4)) % 4));
+  return Uint8Array.from(b, (c) => c.charCodeAt(0));
+}
+function bytesToB64u(buf) {
+  let bin = ""; new Uint8Array(buf).forEach((x) => (bin += String.fromCharCode(x)));
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function deviceName() {
+  const ua = navigator.userAgent;
+  const os = /Android/.test(ua) ? "Android" : /iPhone|iPad/.test(ua) ? "iPhone/iPad" : /Windows/.test(ua) ? "Windows"
+    : /Mac/.test(ua) ? "Mac" : /Linux/.test(ua) ? "Linux" : "device";
+  const br = /Edg\//.test(ua) ? "Edge" : /SamsungBrowser/.test(ua) ? "Samsung Internet" : /Firefox\//.test(ua) ? "Firefox"
+    : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : "Browser";
+  return `${br} on ${os}`;
+}
+
+async function currentSubscription() {
+  if (!pushSupported()) return null;
+  const reg = await navigator.serviceWorker.getRegistration();
+  return reg ? reg.pushManager.getSubscription() : null;
+}
+
+async function renderPush() {
+  const box = $("push-status");
+  const key = S.meta.vapid_public_key;
+  const list = S.wl.push || [];
+  const sub = await currentSubscription().catch(() => null);
+  const here = sub && list.some((d) => d.endpoint === sub.endpoint);
+
+  if (!pushSupported()) {
+    box.innerHTML = `<p class="small muted">This browser can't receive notifications. On Android, use Chrome.</p>`;
+  } else if (!key) {
+    box.innerHTML = `<p class="small muted">Notifications become available after the next price check.</p>`;
+  } else if (Notification.permission === "denied") {
+    box.innerHTML = `<p class="small error">Notifications are blocked for this site. In Chrome, tap the icon left of the address bar,
+      then <b>Permissions → Notifications → Allow</b>, and reload.</p>`;
+  } else if (here) {
+    box.innerHTML = `<p class="ok small">✓ This device gets price alerts.</p>
+      <div><button class="btn ghost" id="push-off">Turn off on this device</button></div>`;
+  } else {
+    box.innerHTML = `<div><button class="btn primary" id="push-on">🔔 Turn on notifications on this device</button></div>`;
+  }
+  $("push-devices").innerHTML = list.length
+    ? `<p class="small muted" style="margin:4px 0 0">Devices getting alerts:</p>` + list.map((d, i) => `<div class="device">
+        <span>${esc(d.device || "Device")}${sub && d.endpoint === sub.endpoint ? " <b>(this one)</b>" : ""}
+        <span class="muted small">· added ${esc((d.added || "").slice(0, 10))}</span></span>
+        <button class="x" data-i="${i}" aria-label="Remove">✕</button></div>`).join("")
+    : "";
+}
+
+async function pushOn() {
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== "granted") { toast("Notifications weren't allowed."); return renderPush(); }
+    const reg = await navigator.serviceWorker.ready;
+    const key = b64uToBytes(S.meta.vapid_public_key);
+    let sub = await reg.pushManager.getSubscription();
+    const old = sub && sub.options && sub.options.applicationServerKey;
+    if (sub && old && bytesToB64u(old) !== S.meta.vapid_public_key) { await sub.unsubscribe(); sub = null; }
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    const j = sub.toJSON();
+    S.wl.push = (S.wl.push || []).filter((d) => d.endpoint !== j.endpoint);
+    S.wl.push.push({ endpoint: j.endpoint, keys: j.keys, device: deviceName(), added: new Date().toISOString().slice(0, 10) });
+    changed();
+    toast("Notifications on. Tap Save to start getting alerts here.", 4000);
+  } catch (e) {
+    toast(`Couldn't turn on notifications: ${e.message}`, 6000);
+  }
+}
+
+async function pushOff() {
+  const sub = await currentSubscription().catch(() => null);
+  if (sub) {
+    S.wl.push = (S.wl.push || []).filter((d) => d.endpoint !== sub.endpoint);
+    await sub.unsubscribe().catch(() => {});
+  }
+  changed();
+  toast("Notifications off for this device. Tap Save to keep the change.");
 }
 
 function dirty() { return JSON.stringify(S.wl) !== S.wlSaved; }
@@ -501,6 +587,16 @@ function wire() {
   });
 
   $("save").addEventListener("click", save);
+  $("push-status").addEventListener("click", (e) => {
+    if (e.target.id === "push-on") pushOn();
+    if (e.target.id === "push-off") pushOff();
+  });
+  $("push-devices").addEventListener("click", (e) => {
+    const b = e.target.closest(".x"); if (!b) return;
+    S.wl.push.splice(Number(b.dataset.i), 1);
+    changed();
+  });
+  if (pushSupported()) navigator.serviceWorker.register("sw.js").catch(() => {});
   $("discard").addEventListener("click", () => { S.wl = JSON.parse(S.wlSaved); changed(); });
   window.addEventListener("beforeunload", (e) => { if (dirty()) { e.preventDefault(); e.returnValue = ""; } });
 

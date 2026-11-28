@@ -6,6 +6,8 @@
   <title>Phloyd's Fuel Finder</title>
   <meta name="theme-color" content="#0f766e">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⛽</text></svg>">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icon-192.png">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -58,6 +60,13 @@
 
     <!-- ALERTS -->
     <section id="tab-alerts" class="panel" hidden>
+      <div class="card">
+        <h2>Phone notifications</h2>
+        <p class="muted small">Get price alerts on this device straight from this site, with no extra app.</p>
+        <div id="push-status" class="push-status"></div>
+        <div id="push-devices" class="devices"></div>
+      </div>
+
       <div class="card">
         <div class="row between">
           <h2>Area alerts</h2>

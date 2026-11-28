@@ -333,6 +333,58 @@ def send_ntfy(topic: str, title: str, message: str, *, tags: str = "fuelpump", p
         raise RuntimeError(f"ntfy send failed (HTTP {status}): {payload!r}"[:300])
 
 
+class Notifier:
+    """Sends each alert to ntfy (if NTFY_TOPIC is set) and as web push to every device saved in the app."""
+
+    def __init__(self, topic: str, wl: dict, site_url: str | None):
+        self.topic = topic
+        self.site_url = site_url
+        self.subs = [s for s in (wl.get("push") or []) if s.get("endpoint") and s.get("keys")]
+        self.vapid = None
+        self.dead_path = DATA_DIR / "push_dead.json"
+        try:
+            import webpush
+            self._webpush = webpush
+            self.vapid = webpush.Vapid(DATA_DIR / "vapid_private.pem")
+        except ImportError:
+            print("WARNING: python3-cryptography isn't installed, so web push notifications are off.")
+        except Exception as e:  # never let push problems stop price checks
+            print(f"WARNING: web push unavailable: {e}")
+
+    @property
+    def public_key(self) -> str:
+        return self.vapid.public_key if self.vapid else ""
+
+    def send(self, title: str, body: str, *, tags: str = "fuelpump") -> int:
+        sent = 0
+        if self.topic:
+            send_ntfy(self.topic, title, body, tags=tags, click=self.site_url)
+            sent += 1
+        if self.vapid and self.subs:
+            dead = set(json.loads(self.dead_path.read_text())) if self.dead_path.exists() else set()
+            message = {"title": title, "body": body[:1500], "url": self.site_url or "./"}
+            for sub in self.subs:
+                if sub["endpoint"] in dead:
+                    continue
+                try:
+                    status = self._webpush.send(self.vapid, sub, message, self.site_url or "mailto:fuelwatch@example.invalid")
+                except Exception as e:
+                    print(f"Web push to {sub.get('device', 'a device')} failed: {e}")
+                    continue
+                if status in (404, 410):
+                    print(f"Web push: {sub.get('device', 'a device')} has unsubscribed; skipping it from now on.")
+                    dead.add(sub["endpoint"])
+                elif status >= 300:
+                    print(f"Web push to {sub.get('device', 'a device')} failed (HTTP {status}).")
+                else:
+                    sent += 1
+            self.dead_path.parent.mkdir(parents=True, exist_ok=True)
+            self.dead_path.write_text(json.dumps(sorted(dead)))
+        if not sent:
+            print("(No notification channels set up, so nothing was sent.)")
+        return sent
+
+
 def _miles_txt(st: dict) -> str:
     return f" ({st['_miles']} mi)" if st.get("_miles") is not None else ""
 
@@ -388,7 +440,8 @@ def print_table(watched: dict, prices: dict):
 
 # --------------------------------------------------------------------------- web app data
 
-def build_site(out_dir: Path, all_stations: list[dict], price_rows: list[dict], wl: dict, now: str):
+def build_site(out_dir: Path, all_stations: list[dict], price_rows: list[dict], wl: dict, now: str,
+               vapid_public_key: str = ""):
     """Copy the web app into out_dir and write its (encrypted) station data."""
     if out_dir.exists():
         shutil.rmtree(out_dir)
@@ -428,6 +481,7 @@ def build_site(out_dir: Path, all_stations: list[dict], price_rows: list[dict], 
         "repo": os.environ.get("GITHUB_REPOSITORY", ""),
         "branch": os.environ.get("GITHUB_REF_NAME", "main"),
         "fuel_names": FUEL_NAMES,
+        "vapid_public_key": vapid_public_key,
     }
     (data_dir / "meta.json").write_text(json.dumps(meta))
     password = os.environ.get("SITE_PASSWORD", "")
@@ -460,7 +514,7 @@ def build_site(out_dir: Path, all_stations: list[dict], price_rows: list[dict], 
 
 # --------------------------------------------------------------------------- main
 
-def run_check(wl: dict, watched: dict, price_rows: list[dict], topic: str, now: str, site_url: str | None):
+def run_check(wl: dict, watched: dict, price_rows: list[dict], notifier: Notifier, now: str):
     prices = parse_prices(price_rows, wl.get("fuels"), only=watched)
     state = json.loads(STATE_PATH.read_text()) if STATE_PATH.exists() else {}
     old_prices = state.get("prices", {})
@@ -471,18 +525,15 @@ def run_check(wl: dict, watched: dict, price_rows: list[dict], topic: str, now: 
     if new_rows:
         append_history(new_rows, watched, now)
         print(f"Started watching {len(new_rows)} new prices.")
-    if not old_prices and topic and watched:
-        send_ntfy(topic, "Fuel watcher is running",
-                  f"Watching {len(watched)} stations. You'll get an alert when a price changes.", click=site_url)
+    if not old_prices and watched:
+        notifier.send("Fuel watcher is running",
+                      f"Watching {len(watched)} stations. You'll get an alert when a price changes.")
 
     if changes:
         append_history(changes, watched, now)
         title, body, tags = build_alert(changes, watched, prices)
         print(title + "\n" + body)
-        if topic:
-            send_ntfy(topic, title, body, tags=tags, click=site_url)
-        else:
-            print("(NTFY_TOPIC not set, so no notification sent)")
+        notifier.send(title, body, tags=tags)
     elif old_prices:
         print(f"No changes across {len(watched)} watched stations.")
 
@@ -499,24 +550,23 @@ def run_check(wl: dict, watched: dict, price_rows: list[dict], topic: str, now: 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--list", action="store_true", help="list watched stations and prices; no alerts or saving")
-    ap.add_argument("--test-alert", action="store_true", help="send a test ntfy notification and exit")
+    ap.add_argument("--test-alert", action="store_true", help="send a test notification to every channel and exit")
     ap.add_argument("--site", metavar="DIR", help="also build the web app into DIR")
     ap.add_argument("--site-url", help="link to open when an alert is tapped")
     args = ap.parse_args()
 
-    topic = os.environ.get("NTFY_TOPIC", "")
+    wl = load_watchlist()
+    notifier = Notifier(os.environ.get("NTFY_TOPIC", ""), wl, args.site_url)
     if args.test_alert:
-        if not topic:
-            sys.exit("Set NTFY_TOPIC first.")
-        send_ntfy(topic, "Fuel watcher test", "If you can read this, alerts are working.", click=args.site_url)
-        print("Test alert sent.")
+        n = notifier.send("Fuel watcher test", "If you can read this, alerts are working.")
+        print(f"Test alert sent to {n} channel(s): ntfy={'yes' if notifier.topic else 'no'}, "
+              f"web push devices={len(notifier.subs)}.")
         return 0
 
     cid, secret = os.environ.get("FUEL_FINDER_CLIENT_ID"), os.environ.get("FUEL_FINDER_CLIENT_SECRET")
     if not cid or not secret:
         sys.exit("Set FUEL_FINDER_CLIENT_ID and FUEL_FINDER_CLIENT_SECRET.")
 
-    wl = load_watchlist()
     api = FuelFinder(cid, secret)
     all_stations = api.stations()
     price_rows = api.prices()
@@ -528,10 +578,10 @@ def main() -> int:
     elif not watched:
         print("Nothing to watch yet: set a postcode or save some stations in the app.")
     else:
-        run_check(wl, watched, price_rows, topic, now, args.site_url)
+        run_check(wl, watched, price_rows, notifier, now)
 
     if args.site:
-        build_site(Path(args.site).resolve(), all_stations, price_rows, wl, now)
+        build_site(Path(args.site).resolve(), all_stations, price_rows, wl, now, notifier.public_key)
     return 0
 
 

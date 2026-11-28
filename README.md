@@ -7,7 +7,8 @@ care about. Prices come from the UK Government **Fuel Finder** API.
 - **Web app:** `https://phloyd45.github.io/Phloyds_Fuel_Finder/`
   (GitHub Pages, rebuilt every 30 minutes)
 - **Alerts:** a GitHub Actions job checks prices every 30 minutes from 06:00 to 23:00 UK time and
-  sends changes to your phone through the free **ntfy** app
+  sends changes as **notifications from the site itself** (web push; turn them on in
+  *My alerts → Phone notifications*) and/or through the free **ntfy** app
 - **Private:** the station data is encrypted, so only people you give the site
   password to can see prices (the Fuel Finder terms forbid redistributing raw API data)
 - **History:** every change is logged on the Oracle server in
@@ -69,6 +70,15 @@ python3 fuelwatch.py --site public     # check prices + build the app into ./pub
 ```
 
 Needs Python 3.11 or newer. It has no other dependencies.
+
+## Web push notifications
+
+`webpush.py` sends standard Web Push messages (VAPID + aes128gcm) using the
+`python3-cryptography` package, which the workflow installs on the server if needed.
+The signing key is created on the Oracle server (`/home/ubuntu/fuelwatch-data/vapid_private.pem`)
+and never leaves it; only the public key goes into the web app. Devices you turn on
+are listed under `push` in `watchlist.json`. On Android it works in Chrome straight from
+the site. On iPhone, add the site to the Home Screen first.
 
 ## Where it runs
 
