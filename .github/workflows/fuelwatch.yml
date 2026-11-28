@@ -25,7 +25,8 @@ concurrency:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    # Runs on the Oracle Cloud London server: gov.uk refuses GitHub's own (US) servers.
+    runs-on: self-hosted
     timeout-minutes: 15
     environment:
       name: github-pages
@@ -37,21 +38,17 @@ jobs:
       SITE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
       - name: Send test alert
         if: ${{ inputs.mode == 'test-alert' }}
-        run: python fuelwatch.py --test-alert --site-url "$SITE_URL"
+        run: python3 fuelwatch.py --test-alert --site-url "$SITE_URL"
 
       - name: List watched stations
         if: ${{ inputs.mode == 'list' }}
-        run: python fuelwatch.py --list
+        run: python3 fuelwatch.py --list
 
       - name: Check prices and build app
         if: ${{ (inputs.mode || 'check') == 'check' }}
-        run: python fuelwatch.py --site public --site-url "$SITE_URL"
+        run: python3 fuelwatch.py --site public --site-url "$SITE_URL"
 
       - name: Save price history
         if: ${{ (inputs.mode || 'check') == 'check' }}
