@@ -34,6 +34,16 @@ function miles(lat1, lon1, lat2, lon2) {
   return 2 * r * Math.asin(Math.sqrt(a));
 }
 
+const STALE_DAYS = 14; // prices unchanged this long are flagged as possibly out of date
+
+function ageDays(ts) {
+  if (!ts) return null;
+  const t = Date.parse(ts.length <= 16 ? ts + "Z" : ts);
+  return isNaN(t) ? null : (Date.now() - t) / 86400000;
+}
+const isStale = (ts) => { const d = ageDays(ts); return d != null && d >= STALE_DAYS; };
+const STALE_TIP = `Not updated for ${STALE_DAYS}+ days. It may be out of date.`;
+
 function ago(ts) {
   if (!ts) return "";
   const t = Date.parse(ts.length <= 16 ? ts + "Z" : ts);
@@ -267,9 +277,11 @@ function stationCard({ s, d }, best, fuel) {
   const prices = codes.map((c) => {
     const [p, ts] = s.f[c];
     const mine = myPrice(s, c, rules);
-    const cls = ["price", c === fuel ? "sel" : "", c === fuel && best[c] === mine ? "best" : "", mine !== p ? "disc" : ""].join(" ");
+    const stale = isStale(ts);
+    const cls = ["price", c === fuel ? "sel" : "", c === fuel && best[c] === mine ? "best" : "", mine !== p ? "disc" : "", stale ? "stale" : ""].join(" ");
     const pump = mine !== p ? `<small class="pump">pump ${p.toFixed(1)}p</small>` : "";
-    return `<div class="${cls}" title="${esc(fuelName(c))}"><small>${esc(shortFuel(c))}</small><b>${mine.toFixed(1)}p</b>${pump}<small>${esc(ago(ts))}</small></div>`;
+    const when = stale ? `<small class="old">⚠ ${esc(ago(ts).replace(" ago", " old"))}</small>` : `<small>${esc(ago(ts))}</small>`;
+    return `<div class="${cls}" title="${esc(fuelName(c) + (stale ? " · " + STALE_TIP : ""))}"><small>${esc(shortFuel(c))}</small><b>${mine.toFixed(1)}p</b>${pump}${when}</div>`;
   }).join("") || `<span class="muted small">No prices reported</span>`;
   const tags = [
     d != null ? `<span>${d.toFixed(1)} mi</span>` : "",
@@ -355,6 +367,11 @@ function renderResults() {
   const cheapest = best[fuel];
   $("result-count").textContent = `${items.length.toLocaleString()} station${items.length === 1 ? "" : "s"}` +
     (cheapest != null && isFinite(cheapest) ? ` · cheapest ${shortFuel(fuel)} ${cheapest.toFixed(1)}p` : "");
+  const staleN = items.filter((it) => it.s.f[fuel] && isStale(it.s.f[fuel][1])).length;
+  $("stale-note").hidden = !staleN;
+  $("stale-note").textContent = staleN
+    ? `⚠ ${staleN} ${shortFuel(fuel).toLowerCase()} price${staleN === 1 ? " hasn't" : "s haven't"} been updated for ${STALE_DAYS}+ days and may be out of date.`
+    : "";
   $("more").hidden = S.view === "map" || items.length <= S.shown;
   S.lastItems = items;
   if (S.view === "map") renderMap();
@@ -401,11 +418,12 @@ function renderMap() {
 
   for (const it of items) {
     const p = mine.get(it);
+    const stale = p != null && isStale(it.s.f[fuel][1]);
     const band = p == null ? "none" : prices.length < 3 || lo === hi ? "mid" : p <= lo ? "low" : p >= hi ? "high" : "mid";
     const fav = S.wl.stations.includes(it.s.i) ? " fav" : "";
     const icon = L.divIcon({
       className: "pin-wrap",
-      html: `<span class="pin ${band}${fav}">${p == null ? "–" : p.toFixed(1)}</span>`,
+      html: `<span class="pin ${stale ? "stale" : band}${fav}">${stale ? "⚠ " : ""}${p == null ? "–" : p.toFixed(1)}</span>`,
       iconSize: [56, 28], iconAnchor: [28, 28], popupAnchor: [0, -26],
     });
     L.marker([it.s.y, it.s.x], { icon, title: it.s.n || it.s.b, zIndexOffset: band === "low" ? 1000 : 0 })

@@ -391,6 +391,19 @@ def _miles_txt(st: dict) -> str:
 
 
 VAT_PERCENT = 20  # UK standard rate on road fuel
+STALE_DAYS = 14  # prices unchanged this long are flagged as possibly out of date (matches site/app.js)
+
+
+def price_age_days(ts: str | None) -> float | None:
+    if not ts:
+        return None
+    try:
+        t = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - t).total_seconds() / 86400
 
 
 def uk_today() -> str:
@@ -452,7 +465,10 @@ def build_alert(changes: list[dict], watched: dict, prices: dict,
         if best:
             pump = prices[best[1]][code]["pence"]
             note = f" (pump {pump:.1f}p)" if pump != best[0] else ""
-            lines.append(f"Cheapest {fuel_name(code)} for you: {best[0]:.1f}p{note} at {station_label(watched[best[1]])}")
+            age = price_age_days(prices[best[1]][code].get("updated"))
+            warn = (f" ⚠ Not updated for {int(age)} days, so it may be out of date."
+                    if age is not None and age >= STALE_DAYS else "")
+            lines.append(f"Cheapest {fuel_name(code)} for you: {best[0]:.1f}p{note} at {station_label(watched[best[1]])}.{warn}")
     tags = ("chart_with_downwards_trend" if downs and not ups
             else "chart_with_upwards_trend" if ups and not downs else "fuelpump")
     return title, "\n".join(lines), tags
