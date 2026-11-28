@@ -57,6 +57,7 @@ DEFAULT_WATCHLIST = {
     "stations": [],
     "fuels": ["E10"],
     "min_change_pence": 0.1,
+    "discounts": [],
 }
 
 # Friendly names for the fuel codes the API returns. Unknown codes are shown as-is.
@@ -389,21 +390,58 @@ def _miles_txt(st: dict) -> str:
     return f" ({st['_miles']} mi)" if st.get("_miles") is not None else ""
 
 
-def build_alert(changes: list[dict], watched: dict, prices: dict) -> tuple[str, str, str]:
+def uk_today() -> str:
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.now(ZoneInfo("Europe/London")).date().isoformat()
+    except Exception:
+        return datetime.now(timezone.utc).date().isoformat()
+
+
+def your_price(st: dict, code: str, pence: float, rules: list[dict], today: str) -> float:
+    """Price after your loyalty discounts. Rules don't stack: the best one that applies wins.
+
+    A rule is {"brand", "fuel" ("*" = all), "type": "off" (pence off) | "price" (fixed p/litre),
+    "pence", "until" (optional last day, YYYY-MM-DD)}.
+    """
+    best = pence
+    for r in rules or []:
+        try:
+            amount = float(r.get("pence"))
+        except (TypeError, ValueError):
+            continue
+        if r.get("until") and str(r["until"]) < today:
+            continue
+        if (r.get("fuel") or "*").upper() not in ("*", code.upper()):
+            continue
+        if not brand_matches(st, [r.get("brand") or ""]):
+            continue
+        best = min(best, amount if r.get("type") == "price" else pence - amount)
+    return round(best, 1)
+
+
+def build_alert(changes: list[dict], watched: dict, prices: dict,
+                rules: list[dict] | None = None) -> tuple[str, str, str]:
     ups = sum(c["delta"] > 0 for c in changes)
     downs = len(changes) - ups
     bits = [f"{downs} down"] * bool(downs) + [f"{ups} up"] * bool(ups)
     title = f"Fuel prices changed: {', '.join(bits)}"
+    today = uk_today()
     lines = []
     for c in sorted(changes, key=lambda c: (c["fuel"], c["new"])):
         arrow = "▼" if c["delta"] < 0 else "▲"
         st = watched[c["node_id"]]
+        mine = your_price(st, c["fuel"], c["new"], rules, today)
+        yours = f", you pay {mine:.1f}p" if mine != c["new"] else ""
         lines.append(f"{arrow} {fuel_name(c['fuel'])}: {c['old']:.1f}p → {c['new']:.1f}p "
-                     f"({c['delta']:+.1f}p) at {station_label(st)}{_miles_txt(st)}")
+                     f"({c['delta']:+.1f}p{yours}) at {station_label(st)}{_miles_txt(st)}")
     for code in sorted({c["fuel"] for c in changes}):
-        best = min(((p[code]["pence"], nid) for nid, p in prices.items() if code in p), default=None)
+        best = min(((your_price(watched[nid], code, p[code]["pence"], rules, today), nid)
+                    for nid, p in prices.items() if code in p), default=None)
         if best:
-            lines.append(f"Cheapest {fuel_name(code)}: {best[0]:.1f}p at {station_label(watched[best[1]])}")
+            pump = prices[best[1]][code]["pence"]
+            note = f" (pump {pump:.1f}p)" if pump != best[0] else ""
+            lines.append(f"Cheapest {fuel_name(code)} for you: {best[0]:.1f}p{note} at {station_label(watched[best[1]])}")
     tags = ("chart_with_downwards_trend" if downs and not ups
             else "chart_with_upwards_trend" if ups and not downs else "fuelpump")
     return title, "\n".join(lines), tags
@@ -531,7 +569,7 @@ def run_check(wl: dict, watched: dict, price_rows: list[dict], notifier: Notifie
 
     if changes:
         append_history(changes, watched, now)
-        title, body, tags = build_alert(changes, watched, prices)
+        title, body, tags = build_alert(changes, watched, prices, wl.get("discounts"))
         print(title + "\n" + body)
         notifier.send(title, body, tags=tags)
     elif old_prices:

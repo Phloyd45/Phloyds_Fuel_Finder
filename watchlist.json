@@ -14,5 +14,19 @@
   "fuels": [
     "E10"
   ],
-  "min_change_pence": 1
+  "min_change_pence": 1,
+  "discounts": [
+    {
+      "brand": "Shell",
+      "fuel": "*",
+      "type": "off",
+      "pence": 1
+    },
+    {
+      "brand": "Esso",
+      "fuel": "E10",
+      "type": "off",
+      "pence": 2
+    }
+  ]
 }

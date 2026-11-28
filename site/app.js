@@ -23,7 +23,7 @@ const store = {
   set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} },
 };
 
-const DEFAULT_WL = { postcode: "", radius_miles: 5, area_alerts: true, brands: [], stations: [], fuels: ["E10"], min_change_pence: 0.1 };
+const DEFAULT_WL = { postcode: "", radius_miles: 5, area_alerts: true, brands: [], stations: [], fuels: ["E10"], min_change_pence: 0.1, discounts: [] };
 const fuelName = (c) => (S.meta.fuel_names || {})[c] || c;
 const shortFuel = (c) => fuelName(c).replace(/\s*\(.*\)/, "");
 
@@ -193,6 +193,7 @@ async function loadWatchlist() {
 
 // ---------------------------------------------------------------- search
 function restoreSearch() {
+  S.useDisc = store.get("use_disc") !== "0";
   $("q").value = store.get("q") || "";
   $("near").value = store.get("near") || "";
   $("radius").value = store.get("radius") || "5";
@@ -237,6 +238,7 @@ function filtered() {
   const terms = q ? q.split(/\s+/) : [];
   const radius = Number($("radius").value);
   const fuel = $("fuel").value;
+  const rules = activeRules();
   const out = [];
   for (const s of S.stations) {
     if (S.selBrands.size && !S.selBrands.has(s.k)) continue;
@@ -247,7 +249,8 @@ function filtered() {
       d = miles(S.near.lat, S.near.lon, s.y, s.x);
       if (d > radius) continue;
     }
-    out.push({ s, d, price: s.f[fuel] ? s.f[fuel][0] : Infinity });
+    const mine = myPrice(s, fuel, rules);
+    out.push({ s, d, price: mine == null ? Infinity : mine });
   }
   const sort = $("sort").value;
   if (sort === "distance" && S.near) out.sort((a, b) => a.d - b.d);
@@ -257,13 +260,16 @@ function filtered() {
 }
 
 function stationCard({ s, d }, best, fuel) {
+  const rules = activeRules();
   const saved = S.wl.stations.includes(s.i);
   const brand = s.b && !norm(s.n).includes(norm(s.b)) ? `<div class="st-brand">${esc(s.b)}</div>` : "";
   const codes = Object.keys(s.f).sort((a, b) => (a === fuel ? -1 : b === fuel ? 1 : S.fuelCodes.indexOf(a) - S.fuelCodes.indexOf(b)));
   const prices = codes.map((c) => {
     const [p, ts] = s.f[c];
-    const cls = ["price", c === fuel ? "sel" : "", c === fuel && best[c] === p ? "best" : ""].join(" ");
-    return `<div class="${cls}" title="${esc(fuelName(c))}"><small>${esc(shortFuel(c))}</small><b>${p.toFixed(1)}p</b><small>${esc(ago(ts))}</small></div>`;
+    const mine = myPrice(s, c, rules);
+    const cls = ["price", c === fuel ? "sel" : "", c === fuel && best[c] === mine ? "best" : "", mine !== p ? "disc" : ""].join(" ");
+    const pump = mine !== p ? `<small class="pump">pump ${p.toFixed(1)}p</small>` : "";
+    return `<div class="${cls}" title="${esc(fuelName(c))}"><small>${esc(shortFuel(c))}</small><b>${mine.toFixed(1)}p</b>${pump}<small>${esc(ago(ts))}</small></div>`;
   }).join("") || `<span class="muted small">No prices reported</span>`;
   const tags = [
     d != null ? `<span>${d.toFixed(1)} mi</span>` : "",
@@ -280,9 +286,40 @@ function stationCard({ s, d }, best, fuel) {
   </article>`;
 }
 
+// ---------------------------------------------------------------- my discounts
+const todayUK = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date());
+const validRule = (r) => r && r.brand && r.pence !== "" && r.pence != null && isFinite(Number(r.pence));
+const expired = (r) => r.until && r.until < todayUK();
+
+// Rules in force right now (none if the "My discounts" switch is off).
+function activeRules() {
+  if (!S.useDisc) return [];
+  return (S.wl.discounts || []).filter((r) => validRule(r) && !expired(r));
+}
+
+// What you'd pay at station s for fuel code: the best applicable discount wins (they don't stack).
+function myPrice(s, code, rules) {
+  const base = s.f[code] ? s.f[code][0] : null;
+  if (base == null) return null;
+  let best = base;
+  for (const r of rules) {
+    const f = (r.fuel || "*").toUpperCase();
+    if (f !== "*" && f !== code) continue;
+    const k = norm(r.brand);
+    if (!k || !(s.k === k || s.k.startsWith(k))) continue;
+    const a = Number(r.pence);
+    best = Math.min(best, r.type === "price" ? a : base - a);
+  }
+  return Math.round(best * 10) / 10;
+}
+
 function bestPrices(items) {
+  const rules = activeRules();
   const best = {};
-  for (const { s } of items) for (const c in s.f) if (!(c in best) || s.f[c][0] < best[c]) best[c] = s.f[c][0];
+  for (const { s } of items) for (const c in s.f) {
+    const p = myPrice(s, c, rules);
+    if (!(c in best) || p < best[c]) best[c] = p;
+  }
   return best;
 }
 
@@ -347,12 +384,14 @@ function renderMap() {
   const fuel = $("fuel").value;
   const all = (S.lastItems || []).filter((it) => it.s.y != null);
   const items = all.slice(0, MAP_LIMIT);
-  const prices = items.map((it) => it.s.f[fuel]?.[0]).filter((p) => p != null).sort((a, b) => a - b);
+  const rules = activeRules();
+  const mine = new Map(items.map((it) => [it, myPrice(it.s, fuel, rules)]));
+  const prices = [...mine.values()].filter((p) => p != null).sort((a, b) => a - b);
   const lo = prices[Math.floor((prices.length - 1) / 3)];
   const hi = prices[Math.ceil(((prices.length - 1) * 2) / 3)];
 
   for (const it of items) {
-    const p = it.s.f[fuel]?.[0];
+    const p = mine.get(it);
     const band = p == null ? "none" : prices.length < 3 || lo === hi ? "mid" : p <= lo ? "low" : p >= hi ? "high" : "mid";
     const fav = S.wl.stations.includes(it.s.i) ? " fav" : "";
     const icon = L.divIcon({
@@ -404,6 +443,7 @@ function areaMatches() {
 async function renderAlerts() {
   const wl = S.wl;
   renderPush();
+  renderDiscounts();
   $("wl-area").checked = !!wl.area_alerts;
   $("wl-postcode").value = wl.postcode || "";
   const rad = String(wl.radius_miles);
@@ -528,6 +568,44 @@ async function pushOff() {
   }
   changed();
   toast("Notifications off for this device. Tap Save to keep the change.");
+}
+
+function fmtDate(iso) {
+  return iso ? new Date(iso + "T12:00:00").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }) : "";
+}
+
+function renderDiscounts() {
+  const list = S.wl.discounts || [];
+  const brandOpts = (sel) => [...new Set([...S.brands.map((b) => b.name), ...(sel ? [sel] : [])])]
+    .map((n) => `<option ${n === sel ? "selected" : ""}>${esc(n)}</option>`).join("");
+  const fuelLabel = (f) => (!f || f === "*" ? "All fuels" : fuelName(f));
+  $("disc-list").innerHTML = list.length ? list.map((r, i) => `
+    <div class="disc-row ${expired(r) ? "expired" : ""}" data-i="${i}">
+      <div class="disc-head"><b>${esc(r.brand)}</b> · ${esc(fuelLabel(r.fuel))}
+        ${expired(r) ? `<span class="tag-exp">Ended ${esc(fmtDate(r.until))}: enter the new offer</span>` : ""}
+        <button class="x" data-del="${i}" aria-label="Remove discount">✕</button></div>
+      <div class="row">
+        <select data-f="type" aria-label="Discount type">
+          <option value="off" ${r.type !== "price" ? "selected" : ""}>pence off</option>
+          <option value="price" ${r.type === "price" ? "selected" : ""}>fixed price</option>
+        </select>
+        <input data-f="pence" type="number" step="0.1" min="0" inputmode="decimal" value="${esc(r.pence)}" aria-label="Amount in pence">
+        <span class="muted small">p/litre</span>
+        <label class="lbl small">until <input data-f="until" type="date" value="${esc(r.until || "")}"></label>
+      </div>
+    </div>`).join("") : `<div class="empty small">No discounts yet.</div>`;
+  $("d-brand").innerHTML = brandOpts("Esso");
+  $("d-fuel").innerHTML = `<option value="*">All fuels</option>` +
+    S.fuelCodes.map((c) => `<option value="${esc(c)}" ${c === "B7_STANDARD" ? "selected" : ""}>${esc(fuelName(c))}</option>`).join("");
+
+  // Search-tab switch and reminders
+  const any = list.some(validRule);
+  $("use-disc-wrap").hidden = !any;
+  $("use-disc").checked = S.useDisc;
+  const old = list.filter((r) => validRule(r) && expired(r));
+  $("disc-note").hidden = !old.length;
+  $("disc-note").innerHTML = old.map((r) =>
+    `⚠ Your ${esc(r.brand)} ${esc(fuelLabel(r.fuel).toLowerCase())} offer ended ${esc(fmtDate(r.until))}. Update it in <b>My alerts</b>.`).join("<br>");
 }
 
 function dirty() { return JSON.stringify(S.wl) !== S.wlSaved; }
@@ -666,6 +744,37 @@ function wire() {
   });
 
   $("save").addEventListener("click", save);
+
+  // Discounts
+  $("disc-list").addEventListener("change", (e) => {
+    const row = e.target.closest(".disc-row"); const f = e.target.dataset.f;
+    if (!row || !f) return;
+    const r = S.wl.discounts[Number(row.dataset.i)];
+    if (f === "pence") r.pence = e.target.value === "" ? "" : Number(e.target.value);
+    else if (f === "until") { if (e.target.value) r.until = e.target.value; else delete r.until; }
+    else r[f] = e.target.value;
+    changed();
+  });
+  $("disc-list").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-del]"); if (!b) return;
+    S.wl.discounts.splice(Number(b.dataset.del), 1);
+    changed();
+  });
+  $("d-add").addEventListener("click", () => {
+    const amount = $("d-amount").value;
+    if (amount === "" || !isFinite(Number(amount))) { toast("Enter the amount in pence."); return; }
+    const r = { brand: $("d-brand").value, fuel: $("d-fuel").value, type: $("d-type").value, pence: Number(amount) };
+    if ($("d-until").value) r.until = $("d-until").value;
+    S.wl.discounts = [...(S.wl.discounts || []), r];
+    $("d-amount").value = ""; $("d-until").value = "";
+    document.querySelector(".disc-add").open = false;
+    changed();
+    toast("Discount added. Tap Save to keep it.");
+  });
+  $("use-disc").addEventListener("change", (e) => {
+    S.useDisc = e.target.checked; store.set("use_disc", S.useDisc ? "1" : "0");
+    S.shown = PAGE; renderResults();
+  });
   $("push-status").addEventListener("click", (e) => {
     if (e.target.id === "push-on") pushOn();
     if (e.target.id === "push-off") pushOff();
