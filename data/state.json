@@ -1,0 +1,46 @@
+{
+ "prices": {
+  "01f686ba4f746950f3156bb49e50e22f7e65685873c2a9933cec9688cf9a0f15": {
+   "E10": {
+    "pence": 155.9,
+    "updated": "2026-11-23T13:54:45.000Z"
+   }
+  },
+  "2c5628b2f1da9c400e16b739597064e6c924d5ff46989b2f3d2f31f55993ab84": {
+   "E10": {
+    "pence": 153.9,
+    "updated": "2026-11-27T16:38:23.000Z"
+   }
+  },
+  "2d740a2dff6b77ed257325ddbb4d87237cba279b1b32166f383a28b3a003e315": {
+   "E10": {
+    "pence": 154.9,
+    "updated": "2026-11-20T18:07:00.000Z"
+   }
+  },
+  "519f39b22167e6d20ac1eaae36fbb08ee6044fa84c62e5dcfddb91152005d275": {
+   "E10": {
+    "pence": 153.9,
+    "updated": "2026-11-27T23:31:41.000Z"
+   }
+  }
+ },
+ "stations": {
+  "01f686ba4f746950f3156bb49e50e22f7e65685873c2a9933cec9688cf9a0f15": {
+   "label": "Tesco Banbury Extra - Petrol Filling Station, Banbury",
+   "miles": 0.9
+  },
+  "2c5628b2f1da9c400e16b739597064e6c924d5ff46989b2f3d2f31f55993ab84": {
+   "label": "Esso Asda Banbury Express Petrol, Banbury",
+   "miles": 2.9
+  },
+  "2d740a2dff6b77ed257325ddbb4d87237cba279b1b32166f383a28b3a003e315": {
+   "label": "Esso Asda Ermont WAY Express Petrol, Banbury",
+   "miles": 1.9
+  },
+  "519f39b22167e6d20ac1eaae36fbb08ee6044fa84c62e5dcfddb91152005d275": {
+   "label": "Esso MFG Bloxham, Bloxham NR Banbury",
+   "miles": 4.4
+  }
+ }
+}
