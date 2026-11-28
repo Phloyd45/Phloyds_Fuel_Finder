@@ -15,7 +15,7 @@ on:
         options: [check, list, test-alert]
 
 permissions:
-  contents: write
+  contents: read
   pages: write
   id-token: write
 
@@ -35,6 +35,9 @@ jobs:
       FUEL_FINDER_CLIENT_ID: ${{ secrets.FUEL_FINDER_CLIENT_ID }}
       FUEL_FINDER_CLIENT_SECRET: ${{ secrets.FUEL_FINDER_CLIENT_SECRET }}
       NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+      SITE_PASSWORD: ${{ secrets.SITE_PASSWORD }}
+      # Price state and history stay on the Oracle server, out of the public repo.
+      FUELWATCH_DATA_DIR: /home/ubuntu/fuelwatch-data
       SITE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
     steps:
       - uses: actions/checkout@v4
@@ -49,17 +52,6 @@ jobs:
       - name: Check prices and build app
         if: ${{ (inputs.mode || 'check') == 'check' }}
         run: python3 fuelwatch.py --site public --site-url "$SITE_URL"
-
-      - name: Save price history
-        if: ${{ (inputs.mode || 'check') == 'check' }}
-        run: |
-          git config user.name "fuelwatch-bot"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          [ -d data ] && git add data/
-          if ! git diff --cached --quiet; then
-            git commit -qm "Update fuel prices"
-            for i in 1 2 3; do git pull --rebase -q && git push -q && break; sleep 5; done
-          fi
 
       - uses: actions/upload-pages-artifact@v3
         if: ${{ (inputs.mode || 'check') == 'check' }}

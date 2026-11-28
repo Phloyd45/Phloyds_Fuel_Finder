@@ -118,6 +118,8 @@
         It is kept only in this browser.</p>
       <p class="small"><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Create a token on GitHub ↗</a></p>
       <input id="token" type="password" placeholder="github_pat_…" autocomplete="off">
+      <p class="small"><button class="btn ghost" value="forget">Lock this device</button>
+        <span class="muted">Forgets the site password here.</span></p>
       <div class="row between">
         <button class="btn ghost" value="clear" id="token-clear">Remove token</button>
         <div>
@@ -125,6 +127,17 @@
           <button class="btn primary" value="save" id="token-save">Save</button>
         </div>
       </div>
+    </form>
+  </dialog>
+
+  <dialog id="lock">
+    <form id="lock-form" class="dlg">
+      <h2>⛽ Phloyd's Fuel Finder</h2>
+      <p class="small">This site is private. Enter the password you were given to see fuel prices.
+        It's remembered on this device.</p>
+      <input id="lock-pw" type="password" placeholder="Password" autocomplete="current-password">
+      <p class="error" id="lock-error" hidden></p>
+      <button class="btn primary" id="lock-go" type="submit">Unlock</button>
     </form>
   </dialog>
 

@@ -62,15 +62,71 @@ async function geocode(text) {
 }
 
 // ---------------------------------------------------------------- loading
+// ---------------------------------------------------------------- password-protected data
+const KDF_ITERATIONS = 200000; // must match SITE_KDF_ITERATIONS in fuelwatch.py
+
+// Decrypts OpenSSL "Salted__" AES-256-CBC output (PBKDF2-SHA256 key + IV) and un-gzips it.
+async function decryptData(buf, password) {
+  const b = new Uint8Array(buf);
+  if (new TextDecoder().decode(b.slice(0, 8)) !== "Salted__") throw new Error("Unexpected data format");
+  const salt = b.slice(8, 16), body = b.slice(16);
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = new Uint8Array(await crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt, iterations: KDF_ITERATIONS, hash: "SHA-256" }, base, 384));
+  const key = await crypto.subtle.importKey("raw", bits.slice(0, 32), "AES-CBC", false, ["decrypt"]);
+  const gz = await crypto.subtle.decrypt({ name: "AES-CBC", iv: bits.slice(32, 48) }, key, body);
+  const text = await new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+  return JSON.parse(text);
+}
+
+function askPassword(errorMsg) {
+  return new Promise((resolve) => {
+    const dlg = $("lock");
+    $("lock-error").textContent = errorMsg || "";
+    $("lock-error").hidden = !errorMsg;
+    $("lock-pw").value = "";
+    dlg.showModal();
+    $("lock-pw").focus();
+    $("lock-form").onsubmit = (e) => {
+      e.preventDefault();
+      const pw = $("lock-pw").value;
+      if (!pw) return;
+      $("lock-go").disabled = true; $("lock-go").textContent = "Unlocking…";
+      resolve(pw);
+    };
+  });
+}
+
+async function loadStations() {
+  const r = await fetch("data/stations.enc", { cache: "no-cache" });
+  if (!r.ok) throw new Error("missing");
+  const buf = await r.arrayBuffer();
+  let pw = store.get("site_pw");
+  let err = "";
+  for (;;) {
+    if (!pw) pw = await askPassword(err);
+    try {
+      const data = await decryptData(buf, pw);
+      store.set("site_pw", pw);
+      if ($("lock").open) $("lock").close();
+      return data;
+    } catch {
+      store.set("site_pw", null);
+      pw = null;
+      err = "That password didn't work. Try again.";
+      $("lock-go").disabled = false; $("lock-go").textContent = "Unlock";
+    }
+  }
+}
+
 async function load() {
   try {
-    const r = await fetch("data/stations.json", { cache: "no-cache" });
-    if (!r.ok) throw new Error(r.status);
-    const j = await r.json();
+    const j = await loadStations();
     S.meta = j.meta || {};
     S.stations = j.stations || [];
   } catch (e) {
-    $("updated").textContent = "No price data yet. It appears after the first scheduled run.";
+    try { const r = await fetch("data/meta.json", { cache: "no-cache" }); if (r.ok) S.meta = await r.json(); } catch {}
+    $("updated").textContent = "No price data yet. It appears after the next scheduled run.";
   }
   for (const s of S.stations) {
     s.k = norm(s.b || s.n);
@@ -448,12 +504,15 @@ function wire() {
   $("discard").addEventListener("click", () => { S.wl = JSON.parse(S.wlSaved); changed(); });
   window.addEventListener("beforeunload", (e) => { if (dirty()) { e.preventDefault(); e.returnValue = ""; } });
 
+  $("lock").addEventListener("cancel", (e) => e.preventDefault()); // can't dismiss without the password
+
   // Settings
   $("settings-btn").addEventListener("click", () => { $("token").value = store.get("gh_token") || ""; $("settings").showModal(); });
   $("settings").addEventListener("close", () => {
     const v = $("settings").returnValue;
     if (v === "save") { store.set("gh_token", $("token").value.trim() || null); toast("Token saved in this browser."); }
     if (v === "clear") { store.set("gh_token", null); toast("Token removed."); }
+    if (v === "forget") { store.set("site_pw", null); location.reload(); }
   });
   $("copy-json").addEventListener("click", async () => {
     try { await navigator.clipboard.writeText($("manual-json").value); toast("Copied."); }

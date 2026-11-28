@@ -19,11 +19,13 @@ from __future__ import annotations
 
 import argparse
 import csv
+import gzip
 import json
 import math
 import os
 import re
 import shutil
+import subprocess
 import sys
 import time
 import urllib.error
@@ -34,8 +36,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 WATCHLIST_PATH = ROOT / "watchlist.json"
-STATE_PATH = ROOT / "data" / "state.json"
-HISTORY_PATH = ROOT / "data" / "history.csv"
+# Price state and history live outside the public repo (on the runner) when FUELWATCH_DATA_DIR is set.
+DATA_DIR = Path(os.environ.get("FUELWATCH_DATA_DIR") or ROOT / "data")
+STATE_PATH = DATA_DIR / "state.json"
+HISTORY_PATH = DATA_DIR / "history.csv"
+# Must match the PBKDF2 iteration count in site/app.js.
+SITE_KDF_ITERATIONS = 200_000
 SITE_SRC = ROOT / "site"
 
 API_BASE = os.environ.get("FUEL_FINDER_API_BASE", "https://www.fuel-finder.service.gov.uk/api/v1")
@@ -383,7 +389,7 @@ def print_table(watched: dict, prices: dict):
 # --------------------------------------------------------------------------- web app data
 
 def build_site(out_dir: Path, all_stations: list[dict], price_rows: list[dict], wl: dict, now: str):
-    """Copy the web app into out_dir and write data/stations.json for searching."""
+    """Copy the web app into out_dir and write its (encrypted) station data."""
     if out_dir.exists():
         shutil.rmtree(out_dir)
     shutil.copytree(SITE_SRC, out_dir)
@@ -423,7 +429,20 @@ def build_site(out_dir: Path, all_stations: list[dict], price_rows: list[dict], 
         "branch": os.environ.get("GITHUB_REF_NAME", "main"),
         "fuel_names": FUEL_NAMES,
     }
-    (data_dir / "stations.json").write_text(json.dumps({"meta": meta, "stations": rows}, separators=(",", ":")))
+    (data_dir / "meta.json").write_text(json.dumps(meta))
+    password = os.environ.get("SITE_PASSWORD", "")
+    if password:
+        # Encrypt so the public page never holds the raw dataset; the app decrypts it in the browser.
+        # Format: OpenSSL "Salted__" + salt + AES-256-CBC(gzip(json)), key/IV from PBKDF2-SHA256.
+        packed = gzip.compress(json.dumps({"meta": meta, "stations": rows}, separators=(",", ":")).encode(), 9)
+        enc = subprocess.run(
+            ["openssl", "enc", "-aes-256-cbc", "-salt", "-pbkdf2", "-md", "sha256",
+             "-iter", str(SITE_KDF_ITERATIONS), "-pass", "env:SITE_PASSWORD"],
+            input=packed, capture_output=True, check=True,
+        ).stdout
+        (data_dir / "stations.enc").write_bytes(enc)
+    else:
+        print("WARNING: SITE_PASSWORD is not set, so station data was NOT published to the web app.")
     (data_dir / "watchlist.json").write_text(json.dumps(wl, indent=2))
     with_prices = sum(1 for r in rows if r["f"])
     codes: dict[str, int] = {}

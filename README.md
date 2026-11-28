@@ -8,7 +8,10 @@ care about. Prices come from the UK Government **Fuel Finder** API.
   (GitHub Pages, rebuilt every 30 minutes)
 - **Alerts:** a GitHub Actions job checks prices every 30 minutes from 06:00 to 23:00 UK time and
   sends changes to your phone through the free **ntfy** app
-- **History:** every change is logged in `data/history.csv`
+- **Private:** the station data is encrypted, so only people you give the site
+  password to can see prices (the Fuel Finder terms forbid redistributing raw API data)
+- **History:** every change is logged on the Oracle server in
+  `/home/ubuntu/fuelwatch-data/history.csv`, not in this public repo
 
 ## Using the app
 
@@ -35,7 +38,9 @@ stays in your browser only. Without a token, Save shows the text to paste into
 1. **Phone alerts:** install the ntfy app and subscribe to a hard-to-guess topic,
    e.g. `fuel-7f3k9q2x`. Anyone who knows the name can read it.
 2. **Secrets:** go to *Settings → Secrets and variables → Actions → New repository secret*
-   and add `FUEL_FINDER_CLIENT_ID`, `FUEL_FINDER_CLIENT_SECRET` and `NTFY_TOPIC`.
+   and add `FUEL_FINDER_CLIENT_ID`, `FUEL_FINDER_CLIENT_SECRET`, `NTFY_TOPIC` and
+   `SITE_PASSWORD` (the password friends and family type to open the app).
+   Without `SITE_PASSWORD` the app is published with no price data.
 3. **Pages:** go to *Settings → Pages → Build and deployment → Source* and choose
    **GitHub Actions**.
 4. **Run it:** go to *Actions → Check fuel prices → Run workflow* (mode `check`). After a
@@ -65,8 +70,20 @@ python3 fuelwatch.py --site public     # check prices + build the app into ./pub
 
 Needs Python 3.11 or newer. It has no other dependencies.
 
+## Where it runs
+
+gov.uk refuses requests from GitHub's own servers, so the workflow runs on a
+self-hosted runner on an Oracle Cloud *Always Free* VM in London
+(`runs-on: self-hosted`). If that server is off, checks pause until it's back.
+
+To change the site password, update the `SITE_PASSWORD` secret and run the
+workflow. Everyone then needs the new password, and can use ⚙︎ → *Lock this device*
+to forget the old one.
+
 ## Notes
 
-- GitHub pauses scheduled workflows after 60 days with no repo activity. Price
-  changes are committed, which normally keeps it active. If it does pause, re-enable it on the Actions tab.
+- `watchlist.json` is public because the repo is public, and that includes your alert postcode.
+
+- GitHub pauses scheduled workflows after 60 days with no repo activity. If that
+  happens, re-enable it on the Actions tab. Saving alerts from the app also counts as activity.
 - The first time a station is watched, its price is recorded quietly. Alerts start from the next change.
