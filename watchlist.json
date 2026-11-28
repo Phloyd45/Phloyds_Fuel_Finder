@@ -28,5 +28,16 @@
       "type": "off",
       "pence": 2
     }
+  ],
+  "push": [
+    {
+      "endpoint": "https://fcm.googleapis.com/fcm/send/e8Chy1mknN4:APA91bGAFlFAYNtR1IkHp1rcfUH7fQiI2nu-Pej4v-Ncymi-m1UnZSqJCBXytheGeY-a-XtFP-PkW48FjN4EMUN_eAPbECBQpjWKRI73Oip5uEcnLmvEn7ag3BUMQ1DM1YwwnZc_wPjp",
+      "keys": {
+        "p256dh": "BLCwaFR_kVAl3gJJVJi_t8schjSQXNOtw1T0CgcNsQNFvbZny2O7qu2asQAtEf0w7H46S1jG-OqkWBpNg-dzNhw",
+        "auth": "aCAeh67pn1S46YfL4hXv8w"
+      },
+      "device": "Chrome on Windows",
+      "added": "2026-11-28"
+    }
   ]
 }
