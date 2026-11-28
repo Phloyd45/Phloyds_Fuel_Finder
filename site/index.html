@@ -118,9 +118,10 @@
             <label class="lbl">Fuel <select id="d-fuel"></select></label>
             <label class="lbl">Type <select id="d-type">
               <option value="off">pence off per litre</option>
-              <option value="price">fixed price per litre</option>
+              <option value="price">fixed price per litre (inc VAT)</option>
+              <option value="price_ex">fixed price per litre (ex VAT, adds 20%)</option>
             </select></label>
-            <label class="lbl">Amount (p) <input id="d-amount" type="number" step="0.1" min="0" inputmode="decimal" placeholder="e.g. 2"></label>
+            <label class="lbl">Amount (p) <input id="d-amount" type="number" step="0.01" min="0" inputmode="decimal" placeholder="e.g. 2"></label>
             <label class="lbl">Last day (optional) <input id="d-until" type="date"></label>
             <button class="btn primary" type="button" id="d-add">Add discount</button>
           </div>

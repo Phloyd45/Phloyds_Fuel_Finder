@@ -208,3 +208,4 @@ dialog::backdrop { background: rgba(0,0,0,.45); }
 .disc-form .lbl { justify-content: space-between; }
 .disc-form .lbl > :is(select, input) { flex: 1; max-width: 230px; }
 .st-addr { overflow-wrap: anywhere; }
+.incvat { color: var(--accent); font-weight: 600; }

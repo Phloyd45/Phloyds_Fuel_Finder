@@ -390,6 +390,9 @@ def _miles_txt(st: dict) -> str:
     return f" ({st['_miles']} mi)" if st.get("_miles") is not None else ""
 
 
+VAT_PERCENT = 20  # UK standard rate on road fuel
+
+
 def uk_today() -> str:
     try:
         from zoneinfo import ZoneInfo
@@ -401,8 +404,9 @@ def uk_today() -> str:
 def your_price(st: dict, code: str, pence: float, rules: list[dict], today: str) -> float:
     """Price after your loyalty discounts. Rules don't stack: the best one that applies wins.
 
-    A rule is {"brand", "fuel" ("*" = all), "type": "off" (pence off) | "price" (fixed p/litre),
-    "pence", "until" (optional last day, YYYY-MM-DD)}.
+    A rule is {"brand", "fuel" ("*" = all), "type": "off" (pence off) | "price" (fixed p/litre inc VAT)
+    | "price_ex" (fixed p/litre before VAT; "vat" percent added, default 20), "pence",
+    "until" (optional last day, YYYY-MM-DD)}.
     """
     best = pence
     for r in rules or []:
@@ -416,7 +420,14 @@ def your_price(st: dict, code: str, pence: float, rules: list[dict], today: str)
             continue
         if not brand_matches(st, [r.get("brand") or ""]):
             continue
-        best = min(best, amount if r.get("type") == "price" else pence - amount)
+        kind = r.get("type")
+        if kind == "price_ex":
+            offer = amount * (1 + float(r.get("vat", VAT_PERCENT)) / 100)
+        elif kind == "price":
+            offer = amount
+        else:
+            offer = pence - amount
+        best = min(best, offer)
     return round(best, 1)
 
 

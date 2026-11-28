@@ -24,7 +24,7 @@ care about. Prices come from the UK Government **Fuel Finder** API.
 - Tap **🔔 Alert me for this search** to get alerts for every station in that
   area and those brands.
 
-**My fuel discounts** (in *My alerts*): add loyalty discounts as pence off or as a
+**My fuel discounts** (in *My alerts*): add loyalty discounts as pence off, a fixed price inc VAT, or a fixed price ex VAT (20% VAT is added), or as a
 fixed price per litre, optionally with a last day for weekly offers. Search, the map
 and alerts then use the price you'd actually pay. A switch on the Search tab shows
 pump prices instead.
@@ -66,7 +66,7 @@ stays in your browser only. Without a token, Save shows the text to paste into
   "discounts": [                // what you actually pay; the best matching rule wins
     {"brand": "Shell", "fuel": "*", "type": "off", "pence": 1},
     {"brand": "Esso", "fuel": "E10", "type": "off", "pence": 2},
-    {"brand": "Esso", "fuel": "B7_STANDARD", "type": "price", "pence": 131.9, "until": "2026-12-04"}
+    {"brand": "Esso", "fuel": "B7_STANDARD", "type": "price_ex", "pence": 137.21, "until": "2026-12-04"}
   ]
 }
 ```

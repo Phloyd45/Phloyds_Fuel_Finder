@@ -291,6 +291,16 @@ const todayUK = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Londo
 const validRule = (r) => r && r.brand && r.pence !== "" && r.pence != null && isFinite(Number(r.pence));
 const expired = (r) => r.until && r.until < todayUK();
 
+const VAT_PERCENT = 20; // UK standard rate on road fuel (must match fuelwatch.py)
+
+// The per-litre price a rule gives, inc VAT, for a pump price of `base`.
+function offerPrice(r, base) {
+  const a = Number(r.pence);
+  if (r.type === "price_ex") return a * (1 + Number(r.vat ?? VAT_PERCENT) / 100);
+  if (r.type === "price") return a;
+  return base - a;
+}
+
 // Rules in force right now (none if the "My discounts" switch is off).
 function activeRules() {
   if (!S.useDisc) return [];
@@ -307,8 +317,7 @@ function myPrice(s, code, rules) {
     if (f !== "*" && f !== code) continue;
     const k = norm(r.brand);
     if (!k || !(s.k === k || s.k.startsWith(k))) continue;
-    const a = Number(r.pence);
-    best = Math.min(best, r.type === "price" ? a : base - a);
+    best = Math.min(best, offerPrice(r, base));
   }
   return Math.round(best * 10) / 10;
 }
@@ -586,11 +595,13 @@ function renderDiscounts() {
         <button class="x" data-del="${i}" aria-label="Remove discount">✕</button></div>
       <div class="row">
         <select data-f="type" aria-label="Discount type">
-          <option value="off" ${r.type !== "price" ? "selected" : ""}>pence off</option>
-          <option value="price" ${r.type === "price" ? "selected" : ""}>fixed price</option>
+          <option value="off" ${!r.type || r.type === "off" ? "selected" : ""}>pence off</option>
+          <option value="price" ${r.type === "price" ? "selected" : ""}>fixed price inc VAT</option>
+          <option value="price_ex" ${r.type === "price_ex" ? "selected" : ""}>fixed price ex VAT</option>
         </select>
-        <input data-f="pence" type="number" step="0.1" min="0" inputmode="decimal" value="${esc(r.pence)}" aria-label="Amount in pence">
-        <span class="muted small">p/litre</span>
+        <input data-f="pence" type="number" step="0.01" min="0" inputmode="decimal" value="${esc(r.pence)}" aria-label="Amount in pence">
+        <span class="muted small">p/litre${r.type === "price_ex" && validRule(r)
+          ? ` <b class="incvat">= ${offerPrice(r, 0).toFixed(1)}p inc ${VAT_PERCENT}% VAT</b>` : ""}</span>
         <label class="lbl small">until <input data-f="until" type="date" value="${esc(r.until || "")}"></label>
       </div>
     </div>`).join("") : `<div class="empty small">No discounts yet.</div>`;
