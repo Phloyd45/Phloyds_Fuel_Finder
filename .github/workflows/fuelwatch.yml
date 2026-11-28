@@ -55,7 +55,7 @@ jobs:
         run: |
           git config user.name "fuelwatch-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/
+          [ -d data ] && git add data/
           if ! git diff --cached --quiet; then
             git commit -qm "Update fuel prices"
             for i in 1 2 3; do git pull --rebase -q && git push -q && break; sleep 5; done

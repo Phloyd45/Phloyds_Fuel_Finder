@@ -425,7 +425,18 @@ def build_site(out_dir: Path, all_stations: list[dict], price_rows: list[dict], 
     }
     (data_dir / "stations.json").write_text(json.dumps({"meta": meta, "stations": rows}, separators=(",", ":")))
     (data_dir / "watchlist.json").write_text(json.dumps(wl, indent=2))
-    print(f"Web app written to {out_dir} ({len(rows)} stations).")
+    with_prices = sum(1 for r in rows if r["f"])
+    codes: dict[str, int] = {}
+    brands: dict[str, int] = {}
+    for r in rows:
+        for c in r["f"]:
+            codes[c] = codes.get(c, 0) + 1
+        if r["b"]:
+            brands[r["b"]] = brands.get(r["b"], 0) + 1
+    top = ", ".join(f"{b} {n}" for b, n in sorted(brands.items(), key=lambda kv: -kv[1])[:12])
+    print(f"Web app written to {out_dir} ({len(rows)} stations, {with_prices} with prices).")
+    print(f"  Fuel codes: {', '.join(f'{c} {n}' for c, n in sorted(codes.items(), key=lambda kv: -kv[1]))}")
+    print(f"  Top brands: {top}")
 
 
 # --------------------------------------------------------------------------- main
