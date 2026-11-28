@@ -23,7 +23,7 @@ const store = {
   set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} },
 };
 
-const DEFAULT_WL = { postcode: "", radius_miles: 5, area_alerts: true, brands: [], stations: [], fuels: ["E10", "B7_STANDARD"], min_change_pence: 0.1 };
+const DEFAULT_WL = { postcode: "", radius_miles: 5, area_alerts: true, brands: [], stations: [], fuels: ["E10"], min_change_pence: 0.1 };
 const fuelName = (c) => (S.meta.fuel_names || {})[c] || c;
 const shortFuel = (c) => fuelName(c).replace(/\s*\(.*\)/, "");
 
@@ -143,7 +143,9 @@ async function load() {
       e.count++; brands.set(k, e);
     }
   }
-  S.fuelCodes = [...codes.entries()].sort((a, b) => b[1] - a[1]).map(([c]) => c);
+  const ORDER = ["E10", "E5", "B7_STANDARD", "B7_PREMIUM", "B10", "HVO"];
+  const rank = (c) => (ORDER.includes(c) ? ORDER.indexOf(c) : ORDER.length);
+  S.fuelCodes = [...codes.entries()].sort((a, b) => rank(a[0]) - rank(b[0]) || b[1] - a[1]).map(([c]) => c);
   S.brands = [...brands.values()].sort((a, b) => b.count - a.count);
   if (S.meta.generated_at) {
     $("updated").textContent = `${S.stations.length.toLocaleString()} UK stations · prices updated ${ago(S.meta.generated_at)}`;
@@ -151,7 +153,7 @@ async function load() {
   $("repo-name").textContent = S.meta.repo || "this";
 
   // Fuel selector
-  const pref = store.get("fuel");
+  const pref = store.get("fuel_choice") || "E10"; // petrol unless you've picked another fuel
   $("fuel").innerHTML = S.fuelCodes.map((c) => `<option value="${esc(c)}">${esc(fuelName(c))}</option>`).join("");
   if (pref && S.fuelCodes.includes(pref)) $("fuel").value = pref;
 
@@ -199,7 +201,6 @@ function saveSearch() {
   store.set("near", $("near").value);
   store.set("radius", $("radius").value);
   store.set("sort", $("sort").value);
-  store.set("fuel", $("fuel").value);
   store.set("brands", JSON.stringify([...S.selBrands]));
 }
 
@@ -533,6 +534,7 @@ function wire() {
   $("q").addEventListener("input", () => { clearTimeout(qt); qt = setTimeout(() => { S.shown = PAGE; renderResults(); }, 150); });
   $("near").addEventListener("change", applyNear);
   $("near").addEventListener("keydown", (e) => { if (e.key === "Enter") $("near").blur(); });
+  $("fuel").addEventListener("change", () => store.set("fuel_choice", $("fuel").value));
   for (const id of ["radius", "fuel", "sort"]) $(id).addEventListener("change", () => { S.shown = PAGE; renderResults(); });
   $("more").addEventListener("click", () => { S.shown += PAGE; renderResults(); });
 

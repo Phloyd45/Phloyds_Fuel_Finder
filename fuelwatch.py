@@ -55,14 +55,14 @@ DEFAULT_WATCHLIST = {
     "area_alerts": True,
     "brands": [],
     "stations": [],
-    "fuels": ["E10", "B7_STANDARD"],
+    "fuels": ["E10"],
     "min_change_pence": 0.1,
 }
 
 # Friendly names for the fuel codes the API returns. Unknown codes are shown as-is.
 FUEL_NAMES = {
-    "E10": "Unleaded (E10)",
-    "E5": "Super unleaded (E5)",
+    "E10": "Petrol (E10)",
+    "E5": "Premium petrol (E5)",
     "B7": "Diesel (B7)",
     "B7_STANDARD": "Diesel (B7)",
     "B7_PREMIUM": "Premium diesel",
