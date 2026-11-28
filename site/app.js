@@ -23,7 +23,7 @@ const store = {
   set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} },
 };
 
-const DEFAULT_WL = { postcode: "", radius_miles: 5, area_alerts: true, brands: [], stations: [], fuels: ["E10", "B7"], min_change_pence: 0.1 };
+const DEFAULT_WL = { postcode: "", radius_miles: 5, area_alerts: true, brands: [], stations: [], fuels: ["E10", "B7_STANDARD"], min_change_pence: 0.1 };
 const fuelName = (c) => (S.meta.fuel_names || {})[c] || c;
 const shortFuel = (c) => fuelName(c).replace(/\s*\(.*\)/, "");
 
