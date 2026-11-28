@@ -24,8 +24,9 @@ care about. Prices come from the UK Government **Fuel Finder** API.
 - Tap **🔔 Alert me for this search** to get alerts for every station in that
   area and those brands.
 
-**My fuel discounts** (in *My alerts*): add loyalty discounts as pence off, a fixed price inc VAT, or a fixed price ex VAT (20% VAT is added), or as a
-fixed price per litre, optionally with a last day for weekly offers. Search, the map
+**My fuel discounts** (in *My alerts*): add loyalty discounts as pence off per litre,
+a fixed price inc VAT, or a fixed price ex VAT (20% VAT is added), optionally with a
+last day for weekly offers. Search, the map
 and alerts then use the price you'd actually pay. A switch on the Search tab shows
 pump prices instead.
 
