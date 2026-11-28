@@ -161,6 +161,10 @@ async function load() {
   restoreSearch();
   renderBrandChips();
   renderAlerts();
+  S.view = store.get("view") === "map" ? "map" : "list";
+  document.querySelectorAll(".vt").forEach((b) => b.classList.toggle("active", b.dataset.view === S.view));
+  $("map").hidden = S.view !== "map";
+  $("results").hidden = S.view === "map";
   await applyNear();
 }
 
@@ -294,6 +298,8 @@ function renderResults() {
     $("results").innerHTML = `<div class="empty">Search for a station or town, or enter a postcode to see what's nearby.</div>`;
     $("result-count").textContent = "";
     $("more").hidden = true;
+    S.lastItems = [];
+    if (S.view === "map") renderMap();
     return;
   } else if (!items.length) {
     $("results").innerHTML = `<div class="empty">No stations match.</div>`;
@@ -303,7 +309,77 @@ function renderResults() {
   const cheapest = best[fuel];
   $("result-count").textContent = `${items.length.toLocaleString()} station${items.length === 1 ? "" : "s"}` +
     (cheapest != null && isFinite(cheapest) ? ` · cheapest ${shortFuel(fuel)} ${cheapest.toFixed(1)}p` : "");
-  $("more").hidden = items.length <= S.shown;
+  $("more").hidden = S.view === "map" || items.length <= S.shown;
+  S.lastItems = items;
+  if (S.view === "map") renderMap();
+}
+
+// ---------------------------------------------------------------- map
+const MAP_LIMIT = 600;
+
+function setView(view) {
+  S.view = view;
+  store.set("view", view);
+  document.querySelectorAll(".vt").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
+  $("map").hidden = view !== "map";
+  $("results").hidden = view === "map";
+  renderResults();
+}
+
+function renderMap() {
+  const note = $("map-note");
+  if (typeof L === "undefined") {
+    note.textContent = "The map couldn't load. Check your connection and reload.";
+    note.hidden = false;
+    return;
+  }
+  if (!S.map) {
+    S.map = L.map("map").setView([54.4, -2.5], 6);
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    }).addTo(S.map);
+    S.pins = L.layerGroup().addTo(S.map);
+  }
+  S.map.invalidateSize();
+  S.pins.clearLayers();
+
+  const fuel = $("fuel").value;
+  const all = (S.lastItems || []).filter((it) => it.s.y != null);
+  const items = all.slice(0, MAP_LIMIT);
+  const prices = items.map((it) => it.s.f[fuel]?.[0]).filter((p) => p != null).sort((a, b) => a - b);
+  const lo = prices[Math.floor((prices.length - 1) / 3)];
+  const hi = prices[Math.ceil(((prices.length - 1) * 2) / 3)];
+
+  for (const it of items) {
+    const p = it.s.f[fuel]?.[0];
+    const band = p == null ? "none" : prices.length < 3 || lo === hi ? "mid" : p <= lo ? "low" : p >= hi ? "high" : "mid";
+    const fav = S.wl.stations.includes(it.s.i) ? " fav" : "";
+    const icon = L.divIcon({
+      className: "pin-wrap",
+      html: `<span class="pin ${band}${fav}">${p == null ? "–" : p.toFixed(1)}</span>`,
+      iconSize: [56, 28], iconAnchor: [28, 28], popupAnchor: [0, -26],
+    });
+    L.marker([it.s.y, it.s.x], { icon, title: it.s.n || it.s.b, zIndexOffset: band === "low" ? 1000 : 0 })
+      .bindPopup(() => stationCard(it, {}, fuel), { maxWidth: 300, minWidth: 220 })
+      .addTo(S.pins);
+  }
+  if (S.near) {
+    L.circleMarker([S.near.lat, S.near.lon], { radius: 7, color: "#fff", weight: 2, fillColor: "#2563eb", fillOpacity: 1 })
+      .bindTooltip(S.near.label || "Search centre").addTo(S.pins);
+  }
+
+  note.hidden = all.length <= MAP_LIMIT;
+  note.textContent = `Showing the ${MAP_LIMIT} ${$("sort").value === "price" ? "cheapest" : "first"} of ${all.length.toLocaleString()} stations. Narrow the search to see the rest.`;
+
+  // Only re-frame the map when the search itself changes, not when you watch a station.
+  const key = JSON.stringify([S.near && S.near.query, $("radius").value, $("q").value, [...S.selBrands].sort()]);
+  if (key !== S.mapKey) {
+    S.mapKey = key;
+    if (S.near) S.map.fitBounds(L.latLng(S.near.lat, S.near.lon).toBounds(Number($("radius").value) * 1609.34 * 2));
+    else if (items.length) S.map.fitBounds(L.latLngBounds(items.map((it) => [it.s.y, it.s.x])), { padding: [30, 30], maxZoom: 14 });
+    else S.map.setView([54.4, -2.5], 6);
+  }
 }
 
 // ---------------------------------------------------------------- alerts tab
@@ -537,6 +613,7 @@ function wire() {
   $("fuel").addEventListener("change", () => store.set("fuel_choice", $("fuel").value));
   for (const id of ["radius", "fuel", "sort"]) $(id).addEventListener("change", () => { S.shown = PAGE; renderResults(); });
   $("more").addEventListener("click", () => { S.shown += PAGE; renderResults(); });
+  document.querySelectorAll(".vt").forEach((b) => b.addEventListener("click", () => setView(b.dataset.view)));
 
   $("locate").addEventListener("click", () => {
     if (!navigator.geolocation) return toast("Location isn't available in this browser.");

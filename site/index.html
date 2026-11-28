@@ -8,6 +8,7 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⛽</text></svg>">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -54,6 +55,12 @@
         </div>
         <p class="error" id="near-error" hidden></p>
       </div>
+      <div class="viewtoggle" role="tablist" aria-label="Results view">
+        <button class="vt active" data-view="list" role="tab">☰ List</button>
+        <button class="vt" data-view="map" role="tab">🗺 Map</button>
+      </div>
+      <div id="map" hidden></div>
+      <p class="muted small" id="map-note" hidden></p>
       <div id="results" class="results"></div>
       <button class="btn ghost wide" id="more" hidden>Show more</button>
     </section>
@@ -166,6 +173,7 @@
     </form>
   </dialog>
 
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
