@@ -49,7 +49,7 @@ DEFAULT_WATCHLIST = {
     "area_alerts": True,
     "brands": [],
     "stations": [],
-    "fuels": ["E10", "B7"],
+    "fuels": ["E10", "B7_STANDARD"],
     "min_change_pence": 0.1,
 }
 

@@ -4,6 +4,6 @@
   "area_alerts": true,
   "brands": [],
   "stations": [],
-  "fuels": ["E10", "B7"],
+  "fuels": ["E10", "B7_STANDARD"],
   "min_change_pence": 0.1
 }

@@ -50,7 +50,7 @@ stays in your browser only. Without a token, Save shows the text to paste into
   "area_alerts": true,         // false = only alert on saved stations
   "brands": ["Esso", "Tesco"], // [] = every brand in the area
   "stations": [],              // node_ids that are always watched
-  "fuels": ["E10", "B7"],      // [] = every fuel
+  "fuels": ["E10", "B7_STANDARD"],      // [] = every fuel
   "min_change_pence": 0.1
 }
 ```
