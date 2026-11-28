@@ -130,6 +130,17 @@
       </div>
 
       <div class="card">
+        <h2>Price history</h2>
+        <p class="muted small">Every price change is recorded for your saved stations and all stations within
+          <select id="hist-radius" aria-label="History radius">
+            <option value="5">5 mi</option><option value="10">10 mi</option><option value="15">15 mi</option>
+            <option value="25">25 mi</option>
+          </select> of your alert postcode. Tap <b>📈 History</b> on a station to see it.</p>
+        <p class="small" id="hist-summary"></p>
+        <button class="btn ghost" id="hist-all">⬇ Download all history (CSV)</button>
+      </div>
+
+      <div class="card">
         <h2>Saved stations <span class="muted small" id="saved-count"></span></h2>
         <p class="muted small">Always watched, wherever they are. Tap ☆ on a search result to add one.</p>
         <div id="saved" class="results compact"></div>
@@ -171,6 +182,23 @@
     </form>
   </dialog>
 
+  <dialog id="hist" class="hist-dlg" aria-labelledby="hist-title">
+    <div class="dlg">
+      <div class="row between" style="align-items:flex-start">
+        <div><h2 id="hist-title">Price history</h2><p class="muted small" id="hist-sub" style="margin:0"></p></div>
+        <button class="icon-btn" id="hist-close" aria-label="Close">✕</button>
+      </div>
+      <div class="chips" id="hist-range" aria-label="Time range"></div>
+      <div class="legend" id="hist-legend"></div>
+      <div class="hist-chart" id="hist-chart"></div>
+      <div class="row between">
+        <h3 class="small" style="margin:0">Price changes</h3>
+        <button class="btn ghost" id="hist-csv">⬇ Download CSV</button>
+      </div>
+      <div class="hist-table" id="hist-table"></div>
+    </div>
+  </dialog>
+
   <dialog id="lock">
     <form id="lock-form" class="dlg">
       <h2>⛽ Phloyd's Fuel Finder</h2>
@@ -200,5 +228,6 @@
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
   <script src="app.js"></script>
+  <script src="history.js"></script>
 </body>
 </html>

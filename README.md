@@ -11,8 +11,11 @@ care about. Prices come from the UK Government **Fuel Finder** API.
   *My alerts → Phone notifications*) and/or through the free **ntfy** app
 - **Private:** the station data is encrypted, so only people you give the site
   password to can see prices (the Fuel Finder terms forbid redistributing raw API data)
-- **History:** every change is logged on the Oracle server in
-  `/home/ubuntu/fuelwatch-data/history.csv`, not in this public repo
+- **Price history:** every price change at your saved stations and at all stations within
+  `history_radius_miles` (default 15) of your alert postcode is recorded on the Oracle
+  server (`/home/ubuntu/fuelwatch-data/price_history.json`, kept 400 days). The app shows
+  it as a chart per station (📈 History) and can download it as CSV. It's published inside
+  the same password-locked bundle, never in this public repo
 
 ## Using the app
 

@@ -39,7 +39,9 @@ WATCHLIST_PATH = ROOT / "watchlist.json"
 # Price state and history live outside the public repo (on the runner) when FUELWATCH_DATA_DIR is set.
 DATA_DIR = Path(os.environ.get("FUELWATCH_DATA_DIR") or ROOT / "data")
 STATE_PATH = DATA_DIR / "state.json"
-HISTORY_PATH = DATA_DIR / "history.csv"
+HISTORY_PATH = DATA_DIR / "history.csv"            # log of alerted changes
+PRICE_HISTORY_PATH = DATA_DIR / "price_history.json"  # every price change for stations near you
+HISTORY_KEEP_DAYS = 400
 # Must match the PBKDF2 iteration count in site/app.js.
 SITE_KDF_ITERATIONS = 200_000
 SITE_SRC = ROOT / "site"
@@ -58,6 +60,7 @@ DEFAULT_WATCHLIST = {
     "fuels": ["E10"],
     "min_change_pence": 0.1,
     "discounts": [],
+    "history_radius_miles": 15,
 }
 
 # Friendly names for the fuel codes the API returns. Unknown codes are shown as-is.
@@ -253,6 +256,58 @@ def station_label(st: dict) -> str:
 def brand_matches(st: dict, brands: list[str]) -> bool:
     b = norm(st.get("brand_name")) or norm(st.get("trading_name"))
     return any(norm(want) and (b == norm(want) or b.startswith(norm(want))) for want in brands)
+
+
+def history_scope(wl: dict, all_stations: list[dict]) -> set[str]:
+    """Stations whose prices are recorded: saved ones plus all within history_radius_miles of postcode."""
+    ids = set(wl.get("stations") or [])
+    radius = float(wl.get("history_radius_miles", 15) or 0)
+    if radius and ((wl.get("postcode") or "").strip() or wl.get("latitude") is not None):
+        lat, lon = wl.get("latitude"), wl.get("longitude")
+        if lat is None or lon is None:
+            lat, lon = postcode_to_latlon(wl["postcode"])
+        for st in all_stations:
+            loc = st.get("location") or {}
+            try:
+                if miles_between(lat, lon, float(loc["latitude"]), float(loc["longitude"])) <= radius:
+                    ids.add(st["node_id"])
+            except (KeyError, TypeError, ValueError):
+                continue
+    return ids
+
+
+def record_price_history(scope: set[str], price_rows: list[dict], now: str) -> dict:
+    """Append each in-scope price that differs from the last one recorded. Returns the history.
+
+    Stored as {node_id: {fuel: [[timestamp, pence], ...]}}; the timestamp is when the
+    station says the price changed (falling back to when we first saw it).
+    """
+    hist = json.loads(PRICE_HISTORY_PATH.read_text()) if PRICE_HISTORY_PATH.exists() else {}
+    current = parse_prices(price_rows, only=dict.fromkeys(scope))
+    added = 0
+    for nid, fuels in current.items():
+        for code, info in fuels.items():
+            series = hist.setdefault(nid, {}).setdefault(code, [])
+            if series and series[-1][1] == info["pence"]:
+                continue
+            ts = (info["updated"] or now)[:16]
+            if series and ts <= series[-1][0]:
+                ts = now[:16]  # station re-used an older timestamp; record when we saw the change
+            series.append([ts, info["pence"]])
+            added += 1
+    cutoff = (datetime.now(timezone.utc).timestamp() - HISTORY_KEEP_DAYS * 86400)
+    cutoff_iso = datetime.fromtimestamp(cutoff, timezone.utc).isoformat()[:16]
+    for fuels in hist.values():
+        for code in list(fuels):
+            pts = fuels[code]
+            keep = [p for p in pts if p[0] >= cutoff_iso]
+            # keep the last older point so the line still starts at the right price
+            older = [p for p in pts if p[0] < cutoff_iso]
+            fuels[code] = (older[-1:] + keep) if older else keep
+    PRICE_HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
+    PRICE_HISTORY_PATH.write_text(json.dumps(hist, separators=(",", ":")))
+    print(f"Price history: {len(scope)} stations in scope, {added} new price points.")
+    return hist
 
 
 def select_stations(wl: dict, all_stations: list[dict]) -> dict[str, dict]:
@@ -506,7 +561,7 @@ def print_table(watched: dict, prices: dict):
 # --------------------------------------------------------------------------- web app data
 
 def build_site(out_dir: Path, all_stations: list[dict], price_rows: list[dict], wl: dict, now: str,
-               vapid_public_key: str = ""):
+               vapid_public_key: str = "", history: dict | None = None):
     """Copy the web app into out_dir and write its (encrypted) station data."""
     if out_dir.exists():
         shutil.rmtree(out_dir)
@@ -517,7 +572,7 @@ def build_site(out_dir: Path, all_stations: list[dict], price_rows: list[dict], 
     version = hashlib.sha1(b"".join(f.read_bytes() for f in sorted(SITE_SRC.rglob("*")) if f.is_file())).hexdigest()[:10]
     index = out_dir / "index.html"
     html = index.read_text()
-    for name in ("app.js", "style.css"):
+    for name in ("app.js", "history.js", "style.css"):
         html = html.replace(f'"{name}"', f'"{name}?v={version}"')
     index.write_text(html)
     prices = parse_prices(price_rows)
@@ -562,7 +617,8 @@ def build_site(out_dir: Path, all_stations: list[dict], price_rows: list[dict], 
     if password:
         # Encrypt so the public page never holds the raw dataset; the app decrypts it in the browser.
         # Format: OpenSSL "Salted__" + salt + AES-256-CBC(gzip(json)), key/IV from PBKDF2-SHA256.
-        packed = gzip.compress(json.dumps({"meta": meta, "stations": rows}, separators=(",", ":")).encode(), 9)
+        bundle = {"meta": meta, "stations": rows, "history": history or {}}
+        packed = gzip.compress(json.dumps(bundle, separators=(",", ":")).encode(), 9)
         enc = subprocess.run(
             ["openssl", "enc", "-aes-256-cbc", "-salt", "-pbkdf2", "-md", "sha256",
              "-iter", str(SITE_KDF_ITERATIONS), "-pass", "env:SITE_PASSWORD"],
@@ -654,8 +710,14 @@ def main() -> int:
     else:
         run_check(wl, watched, price_rows, notifier, now)
 
+    history = None
+    if not args.list:
+        try:
+            history = record_price_history(history_scope(wl, all_stations), price_rows, now)
+        except Exception as e:  # history is a nice-to-have; never let it stop alerts
+            print(f"WARNING: couldn't update price history: {e}")
     if args.site:
-        build_site(Path(args.site).resolve(), all_stations, price_rows, wl, now, notifier.public_key)
+        build_site(Path(args.site).resolve(), all_stations, price_rows, wl, now, notifier.public_key, history)
     return 0
 
 

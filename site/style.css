@@ -221,3 +221,44 @@ dialog::backdrop { background: rgba(0,0,0,.45); }
 @media (prefers-color-scheme: dark) {
   .price .old, .stale-note, .disc-note { color: #fbbf24; }
 }
+
+/* Price history (fuel colours follow the validated categorical palette; colour = fuel, never rank) */
+:root {
+  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
+  --series-5: #ee7fac; --series-6: #008a17; --series-7: #6a4ce2;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
+    --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef;
+  }
+}
+.hist-btn { background: none; border: 1px solid var(--line); border-radius: 4px; padding: 1px 6px; margin-left: 2px;
+  font: inherit; font-size: .75rem; color: var(--accent); cursor: pointer; }
+.hist-dlg { width: min(640px, calc(100vw - 16px)); max-height: calc(100vh - 32px); }
+.hist-dlg .dlg { gap: 12px; }
+.legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: .82rem; color: var(--text); }
+.legend:empty { display: none; }
+.legend .lg { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 14px; height: 2px; border-radius: 1px; display: inline-block; }
+.hist-chart { position: relative; touch-action: pan-y; }
+.hist-chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.hist-chart .grid { stroke: var(--line); stroke-width: 1; }
+.hist-chart .axis { fill: var(--muted); font-size: 11px; }
+.hist-chart .hline { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.hist-chart .hdot { stroke: var(--card); stroke-width: 2; }
+.hist-chart .endlbl { fill: var(--text); font-size: 12px; font-weight: 600; }
+.hist-chart .leader { stroke: var(--muted); stroke-width: 1; }
+.hist-chart .cross { stroke: var(--muted); stroke-width: 1; }
+.hist-chart .hover-hit { fill: transparent; cursor: crosshair; }
+.hist-chart .tip { position: absolute; top: 4px; pointer-events: none; background: var(--card); color: var(--text);
+  border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font-size: .8rem; box-shadow: 0 2px 8px rgba(0,0,0,.15); white-space: nowrap; }
+.key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+.hist-table { max-height: 260px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+.hist-table table { width: 100%; border-collapse: collapse; font-size: .82rem; }
+.hist-table th, .hist-table td { padding: 6px 6px; text-align: left; border-bottom: 1px solid var(--line); }
+.hist-table td:nth-child(3), .hist-table td:nth-child(4) { white-space: nowrap; }
+.hist-table th { position: sticky; top: 0; background: var(--card); color: var(--muted); font-weight: 600; }
+.hist-table td.up { color: var(--bad); }
+.hist-table td.down { color: var(--good); }
+#hist-radius { padding: 2px 4px; }

@@ -134,6 +134,7 @@ async function load() {
     const j = await loadStations();
     S.meta = j.meta || {};
     S.stations = j.stations || [];
+    S.history = j.history || {};
   } catch (e) {
     try { const r = await fetch("data/meta.json", { cache: "no-cache" }); if (r.ok) S.meta = await r.json(); } catch {}
     $("updated").textContent = "No price data yet. It appears after the next scheduled run.";
@@ -288,6 +289,7 @@ function stationCard({ s, d }, best, fuel) {
     s.s ? "<span>Supermarket</span>" : "",
     s.m ? "<span>Motorway</span>" : "",
     s.c ? `<span class="closed">Temporarily closed</span>` : "",
+    typeof hasHistory === "function" && hasHistory(s.i) ? `<button class="hist-btn" data-hist="${esc(s.i)}">📈 History</button>` : "",
   ].join("");
   return `<article class="st">
     <div><div class="st-name">${esc(s.n || s.b)}</div>${brand}</div>
@@ -471,6 +473,7 @@ async function renderAlerts() {
   const wl = S.wl;
   renderPush();
   renderDiscounts();
+  if (typeof renderHistoryCard === "function") renderHistoryCard();
   $("wl-area").checked = !!wl.area_alerts;
   $("wl-postcode").value = wl.postcode || "";
   const rad = String(wl.radius_miles);
