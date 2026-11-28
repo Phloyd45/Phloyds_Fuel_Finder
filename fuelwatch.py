@@ -484,6 +484,15 @@ def build_site(out_dir: Path, all_stations: list[dict], price_rows: list[dict], 
     if out_dir.exists():
         shutil.rmtree(out_dir)
     shutil.copytree(SITE_SRC, out_dir)
+    # Cache-bust: tag app.js/style.css with a hash of the site code, so a browser never pairs
+    # a new page with an old cached script (GitHub Pages lets browsers cache files for 10 minutes).
+    import hashlib
+    version = hashlib.sha1(b"".join(f.read_bytes() for f in sorted(SITE_SRC.rglob("*")) if f.is_file())).hexdigest()[:10]
+    index = out_dir / "index.html"
+    html = index.read_text()
+    for name in ("app.js", "style.css"):
+        html = html.replace(f'"{name}"', f'"{name}?v={version}"')
+    index.write_text(html)
     prices = parse_prices(price_rows)
     rows = []
     for st in all_stations:
