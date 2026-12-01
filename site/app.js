@@ -130,11 +130,13 @@ async function loadStations() {
 }
 
 async function load() {
+  parseJoinLink();
   try {
     const j = await loadStations();
     S.meta = j.meta || {};
     S.stations = j.stations || [];
     S.history = j.history || {};
+    S.profiles = j.profiles || {};
   } catch (e) {
     try { const r = await fetch("data/meta.json", { cache: "no-cache" }); if (r.ok) S.meta = await r.json(); } catch {}
     $("updated").textContent = "No price data yet. It appears after the next scheduled run.";
@@ -172,6 +174,13 @@ async function load() {
   restoreSearch();
   renderBrandChips();
   renderAlerts();
+  if (S.friend) {
+    $("updated").textContent += ` · ${S.friend.name}'s alerts`;
+    if (S.justJoined) {
+      document.querySelector('.tab[data-tab="alerts"]').click();
+      toast(`Welcome, ${S.friend.name}! Set up your alerts here, then tap Save.`, 6000);
+    }
+  }
   S.view = store.get("view") === "map" ? "map" : "list";
   document.querySelectorAll(".vt").forEach((b) => b.classList.toggle("active", b.dataset.view === S.view));
   $("map").hidden = S.view !== "map";
@@ -180,6 +189,7 @@ async function load() {
 }
 
 async function loadWatchlist() {
+  if (S.friend) return loadFriendSettings();
   let wl = null;
   const repo = S.meta.repo, branch = S.meta.branch || "main";
   if (repo) {
@@ -474,6 +484,7 @@ async function renderAlerts() {
   renderPush();
   renderDiscounts();
   if (typeof renderHistoryCard === "function") renderHistoryCard();
+  renderFriendCards();
   $("wl-area").checked = !!wl.area_alerts;
   $("wl-postcode").value = wl.postcode || "";
   const rad = String(wl.radius_miles);
@@ -671,6 +682,7 @@ function utf8b64(str) {
 }
 
 async function save() {
+  if (S.friend) return friendSave();
   const body = JSON.stringify(S.wl, null, 2) + "\n";
   const tok = store.get("gh_token");
   const repo = S.meta.repo, branch = S.meta.branch || "main";
@@ -839,5 +851,5 @@ function wire() {
   if (tab === "alerts") document.querySelector('.tab[data-tab="alerts"]').click();
 }
 
-wire();
-load();
+// Start once every script (history.js, friends.js) has loaded.
+document.addEventListener("DOMContentLoaded", () => { wire(); wireFriends(); load(); });

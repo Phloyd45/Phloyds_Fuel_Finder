@@ -70,7 +70,17 @@
 
     <!-- ALERTS -->
     <section id="tab-alerts" class="panel" hidden>
-      <div class="card">
+      <div class="card friend-only">
+        <h2>Your alerts</h2>
+        <p class="small" id="f-hello"></p>
+        <p class="muted small">Alerts arrive in the free <b>ntfy</b> app. Install it, tap <b>+</b>, make up a hard-to-guess
+          topic name (e.g. <code>fuel-k7q2m9x4</code>), subscribe, and type the same name here.</p>
+        <label class="lbl">ntfy topic <input id="f-ntfy" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="fuel-k7q2m9x4"></label>
+        <p class="small" id="f-status"></p>
+        <button class="btn ghost" id="f-leave">Stop using this device</button>
+      </div>
+
+      <div class="card owner-only">
         <h2>Phone notifications</h2>
         <p class="muted small">Get price alerts on this device straight from this site, with no extra app.</p>
         <div id="push-status" class="push-status"></div>
@@ -129,7 +139,18 @@
         </details>
       </div>
 
-      <div class="card">
+      <div class="card owner-only">
+        <h2>Friends</h2>
+        <p class="muted small">Friends set up their own alerts (sent to their own ntfy app) without your GitHub token.
+          Add someone, tap <b>Save</b>, then send them the invite link and the site password.</p>
+        <div id="fr-list" class="devices"></div>
+        <div class="row" style="margin-top:8px">
+          <input id="fr-name" type="text" maxlength="30" placeholder="Friend's name, e.g. Mum">
+          <button class="btn" id="fr-add" type="button">+ Add friend</button>
+        </div>
+      </div>
+
+      <div class="card owner-only">
         <h2>Price history</h2>
         <p class="muted small">Every price change is recorded for your saved stations and all stations within
           <select id="hist-radius" aria-label="History radius">
@@ -165,18 +186,20 @@
   <dialog id="settings">
     <form method="dialog" class="dlg">
       <h2>Settings</h2>
+      <div class="owner-only" style="display:grid;gap:10px">
       <p class="small">To save alerts straight from this page, paste a GitHub <b>fine-grained personal access token</b>.
         Limit it to the <b id="repo-name">this</b> repository with <b>Contents: Read and write</b> permission.
         It is kept only in this browser.</p>
       <p class="small"><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Create a token on GitHub ↗</a></p>
       <input id="token" type="password" placeholder="github_pat_…" autocomplete="off">
+      </div>
       <p class="small"><button class="btn ghost" value="forget">Lock this device</button>
         <span class="muted">Forgets the site password here.</span></p>
       <div class="row between">
-        <button class="btn ghost" value="clear" id="token-clear">Remove token</button>
+        <button class="btn ghost owner-only" value="clear" id="token-clear">Remove token</button>
         <div>
           <button class="btn ghost" value="cancel">Cancel</button>
-          <button class="btn primary" value="save" id="token-save">Save</button>
+          <button class="btn primary owner-only" value="save" id="token-save">Save</button>
         </div>
       </div>
     </form>
@@ -197,6 +220,21 @@
       </div>
       <div class="hist-table" id="hist-table"></div>
     </div>
+  </dialog>
+
+  <dialog id="invite">
+    <form method="dialog" class="dlg">
+      <h2>Invite <span id="invite-name"></span></h2>
+      <p class="small" id="invite-new"><b>First tap Save</b> on the bar at the bottom so the server knows about them.</p>
+      <p class="small">Send them this link <b>and</b> the site password. The link is their personal key: it's
+        shown only now, so copy it before closing. If it's lost, use 🔗 to make a new one.</p>
+      <input id="invite-link" type="text" readonly>
+      <div class="row between">
+        <div><button class="btn ghost" type="button" id="invite-copy">Copy link</button>
+          <button class="btn ghost" type="button" id="invite-share">Share…</button></div>
+        <button class="btn primary" value="close">Done</button>
+      </div>
+    </form>
   </dialog>
 
   <dialog id="lock">
@@ -229,5 +267,6 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
   <script src="app.js"></script>
   <script src="history.js"></script>
+  <script src="friends.js"></script>
 </body>
 </html>

@@ -258,14 +258,21 @@ def brand_matches(st: dict, brands: list[str]) -> bool:
     return any(norm(want) and (b == norm(want) or b.startswith(norm(want))) for want in brands)
 
 
-def history_scope(wl: dict, all_stations: list[dict]) -> set[str]:
-    """Stations whose prices are recorded: saved ones plus all within history_radius_miles of postcode."""
-    ids = set(wl.get("stations") or [])
+def history_scope(wl: dict, all_stations: list[dict], others: list[dict] | None = None) -> set[str]:
+    """Stations whose prices are recorded: saved ones plus all within history_radius_miles of the
+    postcode, for you and for each friend's settings in `others`."""
     radius = float(wl.get("history_radius_miles", 15) or 0)
-    if radius and ((wl.get("postcode") or "").strip() or wl.get("latitude") is not None):
-        lat, lon = wl.get("latitude"), wl.get("longitude")
+    ids: set[str] = set()
+    for s in [wl, *(others or [])]:
+        ids |= set(s.get("stations") or [])
+        if not radius or not ((s.get("postcode") or "").strip() or s.get("latitude") is not None):
+            continue
+        lat, lon = s.get("latitude"), s.get("longitude")
         if lat is None or lon is None:
-            lat, lon = postcode_to_latlon(wl["postcode"])
+            try:
+                lat, lon = postcode_to_latlon(s["postcode"])
+            except RuntimeError:
+                continue
         for st in all_stations:
             loc = st.get("location") or {}
             try:
@@ -529,10 +536,11 @@ def build_alert(changes: list[dict], watched: dict, prices: dict,
     return title, "\n".join(lines), tags
 
 
-def append_history(rows: list[dict], watched: dict, now: str):
-    new_file = not HISTORY_PATH.exists()
-    HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with open(HISTORY_PATH, "a", newline="") as f:
+def append_history(rows: list[dict], watched: dict, now: str, path: Path | None = None):
+    path = path or HISTORY_PATH
+    new_file = not path.exists()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a", newline="") as f:
         w = csv.writer(f)
         if new_file:
             w.writerow(["checked_at", "node_id", "station", "fuel", "old_pence", "new_pence", "change_pence"])
@@ -561,7 +569,8 @@ def print_table(watched: dict, prices: dict):
 # --------------------------------------------------------------------------- web app data
 
 def build_site(out_dir: Path, all_stations: list[dict], price_rows: list[dict], wl: dict, now: str,
-               vapid_public_key: str = "", history: dict | None = None):
+               vapid_public_key: str = "", history: dict | None = None, inbox=None,
+               profiles: dict | None = None):
     """Copy the web app into out_dir and write its (encrypted) station data."""
     if out_dir.exists():
         shutil.rmtree(out_dir)
@@ -572,7 +581,7 @@ def build_site(out_dir: Path, all_stations: list[dict], price_rows: list[dict], 
     version = hashlib.sha1(b"".join(f.read_bytes() for f in sorted(SITE_SRC.rglob("*")) if f.is_file())).hexdigest()[:10]
     index = out_dir / "index.html"
     html = index.read_text()
-    for name in ("app.js", "history.js", "style.css"):
+    for name in ("app.js", "history.js", "friends.js", "style.css"):
         html = html.replace(f'"{name}"', f'"{name}?v={version}"')
     index.write_text(html)
     prices = parse_prices(price_rows)
@@ -617,7 +626,14 @@ def build_site(out_dir: Path, all_stations: list[dict], price_rows: list[dict], 
     if password:
         # Encrypt so the public page never holds the raw dataset; the app decrypts it in the browser.
         # Format: OpenSSL "Salted__" + salt + AES-256-CBC(gzip(json)), key/IV from PBKDF2-SHA256.
-        bundle = {"meta": meta, "stations": rows, "history": history or {}}
+        locked_meta = dict(meta)
+        sealed_profiles = {}
+        if inbox is not None:
+            import friends
+            locked_meta.update(inbox_topic=inbox.topic, inbox_key=inbox.public_key, ntfy_base=NTFY_BASE,
+                               friends_status=friends.public_status(profiles or {}))
+            sealed_profiles = {pid: friends.sealed_copy(p) for pid, p in (profiles or {}).items()}
+        bundle = {"meta": locked_meta, "stations": rows, "history": history or {}, "profiles": sealed_profiles}
         packed = gzip.compress(json.dumps(bundle, separators=(",", ":")).encode(), 9)
         enc = subprocess.run(
             ["openssl", "enc", "-aes-256-cbc", "-salt", "-pbkdf2", "-md", "sha256",
@@ -644,23 +660,25 @@ def build_site(out_dir: Path, all_stations: list[dict], price_rows: list[dict], 
 
 # --------------------------------------------------------------------------- main
 
-def run_check(wl: dict, watched: dict, price_rows: list[dict], notifier: Notifier, now: str):
+def run_check(wl: dict, watched: dict, price_rows: list[dict], notifier: Notifier, now: str,
+              state_path: Path | None = None, log_path: Path | None = None):
+    state_path = state_path or STATE_PATH
     prices = parse_prices(price_rows, wl.get("fuels"), only=watched)
-    state = json.loads(STATE_PATH.read_text()) if STATE_PATH.exists() else {}
+    state = json.loads(state_path.read_text()) if state_path.exists() else {}
     old_prices = state.get("prices", {})
     changes = diff_prices(old_prices, prices, float(wl.get("min_change_pence") or 0.1))
 
     new_rows = [{"node_id": n, "fuel": f, "new": i["pence"]}
                 for n, fs in prices.items() for f, i in fs.items() if f not in (old_prices.get(n) or {})]
     if new_rows:
-        append_history(new_rows, watched, now)
+        append_history(new_rows, watched, now, log_path)
         print(f"Started watching {len(new_rows)} new prices.")
     if not old_prices and watched:
         notifier.send("Fuel watcher is running",
                       f"Watching {len(watched)} stations. You'll get an alert when a price changes.")
 
     if changes:
-        append_history(changes, watched, now)
+        append_history(changes, watched, now, log_path)
         title, body, tags = build_alert(changes, watched, prices, wl.get("discounts"))
         print(title + "\n" + body)
         notifier.send(title, body, tags=tags)
@@ -670,11 +688,29 @@ def run_check(wl: dict, watched: dict, price_rows: list[dict], notifier: Notifie
     # Only keep prices for stations still being watched, so removing a station stops its alerts.
     merged = {n: {**(old_prices.get(n) or {}), **(prices.get(n) or {})} for n in watched}
     merged = {n: v for n, v in merged.items() if v}
-    STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    STATE_PATH.write_text(json.dumps({
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    state_path.write_text(json.dumps({
         "stations": {n: {"label": station_label(s), "miles": s["_miles"]} for n, s in watched.items()},
         "prices": merged,
     }, indent=1, sort_keys=True) + "\n")
+
+
+def run_friend_check(pid: str, prof: dict, all_stations: list[dict], price_rows: list[dict], now: str,
+                     site_url: str | None):
+    """Check prices for one friend's settings and send their alerts to their own ntfy topic."""
+    settings = prof["settings"]
+    name = prof.get("name") or pid
+    if not prof.get("ntfy"):
+        print(f"Friends: {name} hasn't set an ntfy topic yet, so no alerts.")
+        return
+    watched = select_stations(settings, all_stations)
+    if not watched:
+        print(f"Friends: nothing to watch for {name} yet.")
+        return
+    print(f"Friends: checking {len(watched)} stations for {name}.")
+    folder = DATA_DIR / "profiles" / pid
+    run_check(settings, watched, price_rows, Notifier(prof["ntfy"], {}, site_url), now,
+              state_path=folder / "state.json", log_path=folder / "history.csv")
 
 
 def main() -> int:
@@ -710,14 +746,32 @@ def main() -> int:
     else:
         run_check(wl, watched, price_rows, notifier, now)
 
+    inbox, profiles = None, {}
+    if not args.list:
+        try:
+            import friends
+            inbox = friends.Inbox(DATA_DIR)
+            profiles = friends.sync(wl, inbox, NTFY_BASE, DATA_DIR)
+        except ImportError:
+            print("WARNING: python3-cryptography isn't installed, so friends' alerts are off.")
+        except Exception as e:
+            print(f"WARNING: friends' alerts unavailable this run: {e}")
+        for pid, prof in profiles.items():
+            try:
+                run_friend_check(pid, prof, all_stations, price_rows, now, args.site_url)
+            except Exception as e:  # one friend's problem must never stop anyone else's alerts
+                print(f"WARNING: alerts for {prof.get('name', pid)} failed: {e}")
+
     history = None
     if not args.list:
         try:
-            history = record_price_history(history_scope(wl, all_stations), price_rows, now)
+            others = [p["settings"] for p in profiles.values()]
+            history = record_price_history(history_scope(wl, all_stations, others), price_rows, now)
         except Exception as e:  # history is a nice-to-have; never let it stop alerts
             print(f"WARNING: couldn't update price history: {e}")
     if args.site:
-        build_site(Path(args.site).resolve(), all_stations, price_rows, wl, now, notifier.public_key, history)
+        build_site(Path(args.site).resolve(), all_stations, price_rows, wl, now, notifier.public_key, history,
+                   inbox, profiles)
     return 0
 
 

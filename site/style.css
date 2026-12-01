@@ -262,3 +262,10 @@ dialog::backdrop { background: rgba(0,0,0,.45); }
 .hist-table td.up { color: var(--bad); }
 .hist-table td.down { color: var(--good); }
 #hist-radius { padding: 2px 4px; }
+
+/* Friend mode: friends see their own settings; owner-only tools are hidden */
+body.friend-mode .owner-only { display: none !important; }
+body:not(.friend-mode) .friend-only { display: none !important; }
+#f-ntfy { flex: 1; }
+#f-status .ok { color: var(--good); font-weight: 600; }
+#invite-link { width: 100%; font-size: .85rem; }

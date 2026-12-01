@@ -85,6 +85,22 @@ python3 fuelwatch.py --site public     # check prices + build the app into ./pub
 
 Needs Python 3.11 or newer. It has no other dependencies.
 
+## Friends
+
+Friends can manage their own alerts without your GitHub token:
+
+1. In **My alerts → Friends**, add a name and tap **Save**. Copy the invite link it
+   shows (it's shown once; 🔗 makes a new one and cancels the old).
+2. Send them the link **and** the site password. They install ntfy, pick their own topic,
+   open the link, set their area, brands, fuels, stations and discounts, and tap **Save**.
+3. Their save is encrypted to the Oracle server's inbox key (ECDH P-256 + AES-GCM) and
+   posted to a private ntfy topic. Each run, the server applies saves whose personal key
+   matches the fingerprint in `watchlist.json`, then sends that friend's alerts to their
+   own topic. Settings live on the server (`/home/ubuntu/fuelwatch-data/profiles.json`),
+   never in this repo; the repo holds only each friend's name and key fingerprint.
+
+Removing a friend (✕) and tapping Save stops their alerts on the next run.
+
 ## Web push notifications
 
 `webpush.py` sends standard Web Push messages (VAPID + aes128gcm) using the
