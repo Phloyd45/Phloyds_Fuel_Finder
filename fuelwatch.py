@@ -590,7 +590,7 @@ def build_site(out_dir: Path, all_stations: list[dict], price_rows: list[dict], 
     version = hashlib.sha1(b"".join(f.read_bytes() for f in sorted(SITE_SRC.rglob("*")) if f.is_file())).hexdigest()[:10]
     index = out_dir / "index.html"
     html = index.read_text()
-    for name in ("app.js", "history.js", "friends.js", "trip.js", "style.css"):
+    for name in ("app.js", "history.js", "friends.js", "trip.js", "log.js", "style.css"):
         html = html.replace(f'"{name}"', f'"{name}?v={version}"')
     index.write_text(html)
     prices = parse_prices(price_rows)
@@ -642,7 +642,9 @@ def build_site(out_dir: Path, all_stations: list[dict], price_rows: list[dict], 
             locked_meta.update(inbox_topic=inbox.topic, inbox_key=inbox.public_key, ntfy_base=NTFY_BASE,
                                friends_status=friends.public_status(profiles or {}))
             sealed_profiles = {pid: friends.sealed_copy(p) for pid, p in (profiles or {}).items()}
-        bundle = {"meta": locked_meta, "stations": rows, "history": history or {}, "profiles": sealed_profiles}
+        sealed_logs = friends.sealed_logs(DATA_DIR) if inbox is not None else {}
+        bundle = {"meta": locked_meta, "stations": rows, "history": history or {}, "profiles": sealed_profiles,
+                  "logs": sealed_logs}
         packed = gzip.compress(json.dumps(bundle, separators=(",", ":")).encode(), 9)
         enc = subprocess.run(
             ["openssl", "enc", "-aes-256-cbc", "-salt", "-pbkdf2", "-md", "sha256",

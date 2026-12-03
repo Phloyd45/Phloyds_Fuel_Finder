@@ -33,6 +33,14 @@ you pin by name) by total cost: the fuel you buy plus the fuel burned on the det
 your discounted price. Road distances come from the free OSRM routing service
 (OpenStreetMap); if it's unavailable, distances are estimated and flagged.
 
+**Log tab (fuel log):** record each fill-up (date, vehicle, miles since the last fill,
+amount, litres and optionally the UK Fuels amount or price per litre). It works out PPL,
+MPG, pence per mile, the difference to UK Fuels (total and per litre) and UKF pence per
+mile, with totals, a vehicle filter and CSV export/import (your spreadsheet's column
+names are recognised). Entries are saved on the device and, once you tap *Turn on sync*
+and Save, synced through the server's encrypted inbox (`fuelwatch-data/logs.json`), so
+they come back on a new phone (*Link another device*). Friends get their own private log.
+
 **My fuel discounts** (in *My alerts*): add loyalty discounts as pence off per litre,
 a fixed price inc VAT, or a fixed price ex VAT (20% VAT is added), optionally with a
 last day for weekly offers. Search, the map

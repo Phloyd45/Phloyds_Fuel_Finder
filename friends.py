@@ -38,6 +38,9 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 INBOX_INFO = b"fuelwatch inbox v1"      # must match site/friends.js
+LOG_INFO = b"fuelwatch log v1"          # must match site/log.js
+OWNER_ID = "owner"
+MAX_LOG_ENTRIES = 5000
 PROFILE_INFO = b"fuelwatch profile v1"  # must match site/friends.js
 MAX_STATIONS = 40
 TOPIC_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -174,6 +177,13 @@ def sync(wl: dict, inbox: Inbox, ntfy_base: str, data_dir: Path, log=print) -> d
         log(f"WARNING: couldn't read the friends inbox: {e}")
         messages = []
 
+    logs = load_logs(data_dir)
+    valid_ids = set(friends) | ({OWNER_ID} if wl.get("owner_key_hash") else set())
+    for pid in list(logs):
+        if pid not in valid_ids:
+            del logs[pid]  # friend removed: their fuel log goes too
+    log_changes = 0
+
     applied = rejected = 0
     for sealed in messages:
         try:
@@ -182,6 +192,13 @@ def sync(wl: dict, inbox: Inbox, ntfy_base: str, data_dir: Path, log=print) -> d
             rejected += 1
             continue
         pid, key = data.get("id"), data.get("key")
+        if data.get("kind") == "log":
+            expected = wl.get("owner_key_hash") if pid == OWNER_ID else (friends.get(pid) or {}).get("key_hash")
+            if not expected or not isinstance(key, str) or not hmac.compare_digest(key_hash(key), expected):
+                rejected += 1
+                continue
+            log_changes += merge_log(logs, pid, key, data.get("entries"))
+            continue
         f = friends.get(pid)
         if not f or not isinstance(key, str) or not hmac.compare_digest(key_hash(key), f["key_hash"]):
             rejected += 1
@@ -207,6 +224,11 @@ def sync(wl: dict, inbox: Inbox, ntfy_base: str, data_dir: Path, log=print) -> d
     data_dir.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(profiles, indent=1))
     os.chmod(path, 0o600)
+    logs_path = data_dir / "logs.json"
+    logs_path.write_text(json.dumps(logs, separators=(",", ":")))
+    os.chmod(logs_path, 0o600)
+    if log_changes:
+        log(f"Fuel logs: {log_changes} entr{'y' if log_changes == 1 else 'ies'} saved.")
     log(f"Friends: {len(profiles)} active profile(s); {applied} update(s) applied"
         + (f", {rejected} message(s) ignored" if rejected else "") + ".")
     return profiles
@@ -226,3 +248,62 @@ def public_status(profiles: dict) -> dict:
                   "stations": len(p["settings"].get("stations") or []),
                   "area": bool(p["settings"].get("area_alerts") and p["settings"].get("postcode"))}
             for pid, p in profiles.items()}
+
+
+# --------------------------------------------------------------------------- fuel logs
+
+def load_logs(data_dir: Path) -> dict:
+    p = data_dir / "logs.json"
+    return json.loads(p.read_text()) if p.exists() else {}
+
+
+def clean_entry(e) -> dict | None:
+    """One fill-up: id, d(ate), v(ehicle), mi(les), amt (£), l(itres), ukf (£, optional), u(pdated ms), del."""
+    if not isinstance(e, dict) or not isinstance(e.get("id"), str) or not re.fullmatch(r"[A-Za-z0-9_-]{4,40}", e["id"]):
+        return None
+    try:
+        u = int(e.get("u") or 0)
+    except (TypeError, ValueError):
+        return None
+    if e.get("del"):
+        return {"id": e["id"], "u": u, "del": True}
+    if not (isinstance(e.get("d"), str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", e["d"])):
+        return None
+    out = {"id": e["id"], "u": u, "d": e["d"], "v": str(e.get("v") or "")[:30],
+           "mi": _num(e.get("mi"), 0, 5000, 0), "amt": _num(e.get("amt"), 0, 2000, 0), "l": _num(e.get("l"), 0, 1000, 0)}
+    if e.get("ukf") not in (None, ""):
+        out["ukf"] = _num(e.get("ukf"), 0, 2000, 0)
+    if isinstance(e.get("n"), str) and e["n"].strip():
+        out["n"] = e["n"][:80]
+    return out
+
+
+def merge_log(logs: dict, pid: str, key: str, entries) -> int:
+    """Upsert entries; the newest edit of each entry wins (deletes are kept as tombstones)."""
+    book = logs.setdefault(pid, {"entries": {}})
+    book["key"] = key
+    changed = 0
+    for raw in (entries or [])[:MAX_LOG_ENTRIES]:
+        e = clean_entry(raw)
+        if not e:
+            continue
+        old = book["entries"].get(e["id"])
+        if old and old.get("u", 0) >= e["u"]:
+            continue
+        if not old and len(book["entries"]) >= MAX_LOG_ENTRIES:
+            continue
+        book["entries"][e["id"]] = e
+        changed += 1
+    return changed
+
+
+def sealed_logs(data_dir: Path) -> dict:
+    """Each person's log, encrypted with a key derived from their own personal key."""
+    out = {}
+    for pid, book in load_logs(data_dir).items():
+        if not book.get("key"):
+            continue
+        body = json.dumps(list(book["entries"].values()), separators=(",", ":")).encode()
+        iv = os.urandom(12)
+        out[pid] = b64u(iv + AESGCM(_hkdf(book["key"].encode(), LOG_INFO)).encrypt(iv, gzip.compress(body), None))
+    return out

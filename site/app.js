@@ -137,6 +137,7 @@ async function load() {
     S.stations = j.stations || [];
     S.history = j.history || {};
     S.profiles = j.profiles || {};
+    S.logsSealed = j.logs || {};
   } catch (e) {
     try { const r = await fetch("data/meta.json", { cache: "no-cache" }); if (r.ok) S.meta = await r.json(); } catch {}
     $("updated").textContent = "No price data yet. It appears after the next scheduled run.";
@@ -171,10 +172,13 @@ async function load() {
   if (pref && S.fuelCodes.includes(pref)) $("fuel").value = pref;
 
   await loadWatchlist();
+  await initLog(S.logsSealed);
+  clearForm();
   restoreSearch();
   renderBrandChips();
   renderAlerts();
   if (!$("tab-trip").hidden) renderTripForm();
+  if (!$("tab-log").hidden) renderLog();
   if (S.friend) {
     $("updated").textContent += ` · ${S.friend.name}'s alerts`;
     if (S.justJoined) {
@@ -767,6 +771,7 @@ async function save() {
     S.wlSaved = JSON.stringify(S.wl);
     updateSavebar();
     toast("Saved ✓ Alerts update within a minute or two.");
+    if (typeof renderLog === "function") { renderLog(); resendPending(); }
   } catch (e) {
     toast(`Couldn't save: ${e.message}`, 6000);
   } finally {
@@ -780,6 +785,7 @@ function wire() {
     document.querySelectorAll(".tab").forEach((x) => { x.classList.toggle("active", x === t); x.setAttribute("aria-selected", x === t); });
     document.querySelectorAll(".panel").forEach((p) => { p.hidden = p.id !== `tab-${t.dataset.tab}`; });
     if (t.dataset.tab === "trip" && typeof renderTripForm === "function") renderTripForm();
+    if (t.dataset.tab === "log" && typeof renderLog === "function") renderLog();
     store.set("tab", t.dataset.tab);
     window.scrollTo(0, 0);
   }));
@@ -914,7 +920,7 @@ function wire() {
   });
 
   const tab = store.get("tab");
-  if (tab === "alerts" || tab === "trip") document.querySelector(`.tab[data-tab="${tab}"]`).click();
+  if (tab === "alerts" || tab === "trip" || tab === "log") document.querySelector(`.tab[data-tab="${tab}"]`).click();
 }
 
 // Start once every script (history.js, friends.js) has loaded.

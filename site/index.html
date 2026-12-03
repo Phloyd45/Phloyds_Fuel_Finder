@@ -23,6 +23,7 @@
     <nav class="tabs" role="tablist">
       <button role="tab" class="tab active" data-tab="search" aria-selected="true">Search</button>
       <button role="tab" class="tab" data-tab="trip" aria-selected="false">Trip</button>
+      <button role="tab" class="tab" data-tab="log" aria-selected="false">Log</button>
       <button role="tab" class="tab" data-tab="alerts" aria-selected="false">My alerts <span class="badge" id="alert-count">0</span></button>
     </nav>
   </header>
@@ -168,6 +169,48 @@
         <div id="saved" class="results compact"></div>
       </div>
     </section>
+    <!-- LOG: fill-ups, cost per mile, vs UK Fuels -->
+    <section id="tab-log" class="panel" hidden>
+      <div class="card controls" id="lg-form">
+        <h2>Add a fill-up</h2>
+        <div class="trip-grid">
+          <label class="lbl">Date <input id="lg-d" type="date"></label>
+          <label class="lbl">Vehicle <input id="lg-v" type="text" list="lg-vlist" maxlength="30" placeholder="e.g. Golf"></label>
+          <label class="lbl">Miles <input id="lg-mi" type="number" min="0" step="0.1" inputmode="decimal" placeholder="since last fill"></label>
+          <label class="lbl">Amount £ <input id="lg-amt" type="number" min="0" step="0.01" inputmode="decimal"></label>
+          <label class="lbl">Litres <input id="lg-l" type="number" min="0" step="0.01" inputmode="decimal"></label>
+        </div>
+        <datalist id="lg-vlist"></datalist>
+        <p class="lbl-block" style="margin:4px 0 0">UK Fuels <span class="muted small">(optional: either the amount or the price per litre)</span></p>
+        <div class="trip-grid">
+          <label class="lbl">UKF amount £ <input id="lg-ukf" type="number" min="0" step="0.01" inputmode="decimal"></label>
+          <label class="lbl">or UKF p/L <input id="lg-ukfppl" type="number" min="0" step="0.01" inputmode="decimal"></label>
+        </div>
+        <button class="btn ghost" id="lg-ukf-hint" type="button" hidden></button>
+        <p class="small muted" id="lg-preview" style="margin:0"></p>
+        <div class="row">
+          <button class="btn primary" id="lg-save" type="button">Add fill-up</button>
+          <button class="btn ghost" id="lg-cancel" type="button" hidden>Cancel</button>
+          <button class="btn ghost danger" id="lg-delete" type="button" hidden>Delete</button>
+        </div>
+        <p class="small" id="lg-sync" style="margin:0"></p>
+      </div>
+
+      <div class="card">
+        <div class="row between">
+          <h2 style="margin:0">Fuel log</h2>
+          <select id="lg-filter" aria-label="Vehicle"></select>
+        </div>
+        <div class="tiles" id="lg-summary"></div>
+        <div class="log-table" id="lg-table"></div>
+        <p class="muted small">Tap a row to edit it. Difference = what you paid minus the UK Fuels amount.</p>
+        <div class="row">
+          <button class="btn ghost" id="lg-export" type="button">⬇ Export CSV</button>
+          <label class="btn ghost">⬆ Import CSV<input id="lg-import" type="file" accept=".csv,text/csv" hidden></label>
+        </div>
+      </div>
+    </section>
+
     <!-- TRIP: is a detour for cheaper fuel worth it? -->
     <section id="tab-trip" class="panel" hidden>
       <div class="card controls">
@@ -315,5 +358,6 @@
   <script src="history.js"></script>
   <script src="friends.js"></script>
   <script src="trip.js"></script>
+  <script src="log.js"></script>
 </body>
 </html>
