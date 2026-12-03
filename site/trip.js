@@ -11,10 +11,55 @@ const T = { inited: false, pinned: [], rows: null, showAll: false };
 
 const tripPrefs = () => { try { return JSON.parse(store.get("trip") || "{}"); } catch { return {}; } };
 function saveTripPrefs() {
+  const p = tripPrefs();
+  const vehicleFuel = { ...(p.vehicleFuel || {}) };
+  if ($("t-vehicle").value) vehicleFuel[$("t-vehicle").value] = $("t-fuel").value;
   store.set("trip", JSON.stringify({
     from: $("t-from").value.trim(), to: $("t-to").value.trim(), fuel: $("t-fuel").value,
     litres: $("t-litres").value, mpg: $("t-mpg").value, corridor: $("t-corridor").value, pinned: T.pinned,
+    vehicle: $("t-vehicle").value, ret: $("t-return").checked, vehicleFuel,
   }));
+}
+
+// ---------------------------------------------------------------- your vehicles' real economy (from the Log)
+const RECENT_FILLS = 10;
+
+function economy(list) {
+  const mi = list.reduce((a, e) => a + e.mi, 0), l = list.reduce((a, e) => a + e.l, 0), amt = list.reduce((a, e) => a + e.amt, 0);
+  return { n: list.length, mpg: l > 0 ? mi / (l / LITRES_PER_UK_GALLON) : null, ppm: mi > 0 ? (amt * 100) / mi : null };
+}
+
+// Average MPG and pence per mile for one vehicle: all fill-ups, and the most recent ones.
+function vehicleStats(v) {
+  if (typeof LG === "undefined") return null;
+  const fills = Object.values(LG.entries).filter((e) => !e.del && e.v === v && e.mi > 0 && e.l > 0)
+    .sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : b.u - a.u));
+  if (!fills.length) return null;
+  return { all: economy(fills), recent: economy(fills.slice(0, RECENT_FILLS)) };
+}
+
+function renderVehicles() {
+  const vs = typeof vehicles === "function" ? vehicles() : [];
+  const cur = $("t-vehicle").value || tripPrefs().vehicle || "";
+  $("t-vehicle").innerHTML = `<option value="">Not from my log</option>` + vs.map((v) => {
+    const st = vehicleStats(v);
+    return `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(v)}${st && st.recent.mpg ? ` (${st.recent.mpg.toFixed(1)} mpg)` : ""}</option>`;
+  }).join("");
+  if (!vs.includes(cur)) $("t-vehicle").value = "";
+  applyVehicle(false);
+}
+
+// Fill the mpg (and remembered fuel) from the chosen vehicle's log.
+function applyVehicle(fromUser) {
+  const v = $("t-vehicle").value, st = v ? vehicleStats(v) : null, hint = $("t-vhint");
+  if (!st || !st.recent.mpg) { hint.hidden = true; return; }
+  if (fromUser || !tripPrefs().mpg || tripPrefs().vehicle === v) $("t-mpg").value = st.recent.mpg.toFixed(1);
+  const fuel = (tripPrefs().vehicleFuel || {})[v];
+  if (fromUser && fuel && S.fuelCodes.includes(fuel)) $("t-fuel").value = fuel;
+  hint.hidden = false;
+  hint.textContent = `${v}: ${st.recent.mpg.toFixed(1)} mpg over your last ${st.recent.n} fill-up${st.recent.n === 1 ? "" : "s"}` +
+    (st.all.n > st.recent.n ? ` (${st.all.mpg.toFixed(1)} mpg over all ${st.all.n})` : "") +
+    (st.recent.ppm ? `, costing ${st.recent.ppm.toFixed(1)}p a mile.` : ".");
 }
 
 function renderTripForm() {
@@ -26,12 +71,14 @@ function renderTripForm() {
     $("t-to").value = p.to || "";
     $("t-litres").value = p.litres || 40;
     $("t-mpg").value = p.mpg || 45;
+    $("t-return").checked = !!p.ret;
     $("t-corridor").value = p.corridor || "2";
     T.pinned = Array.isArray(p.pinned) ? p.pinned.filter((id) => S.byId.has(id)) : [];
   }
   const want = $("t-fuel").value || p.fuel || $("fuel").value || "E10";
   $("t-fuel").innerHTML = S.fuelCodes.map((c) => `<option value="${esc(c)}">${esc(fuelName(c))}</option>`).join("");
   if (S.fuelCodes.includes(want)) $("t-fuel").value = want;
+  renderVehicles();
   renderPinned();
 }
 
@@ -134,7 +181,6 @@ async function compareTrip() {
     }
     const missing = list.filter((c) => c.price == null);
     list = list.filter((c) => c.price != null);
-    if (!list.length) return fail(`No stations selling ${shortFuel(fuel).toLowerCase()} within ${corridor} mi of the route. Try a wider search or add a station by name.`);
 
     const road = await roadTable(A, B, list);
     const lpm = LITRES_PER_UK_GALLON / mpg; // litres per mile
@@ -148,7 +194,9 @@ async function compareTrip() {
       return { ...c, detour, extraMin, fuelCost, detourCost, total: fuelCost + detourCost };
     }).filter(Boolean).sort((a, b) => a.total - b.total);
     T.rows = rows; T.showAll = false;
-    T.ctx = { A, B, fuel, litres, mpg, estimated: road.estimated, abMi: road.ab.mi, abMin: road.ab.min, missing };
+    const vehicle = $("t-vehicle").value;
+    T.ctx = { A, B, fuel, litres, mpg, estimated: road.estimated, abMi: road.ab.mi, abMin: road.ab.min, missing, corridor,
+      vehicle, vstats: vehicle ? vehicleStats(vehicle) : null, ret: $("t-return").checked };
     renderTrip();
   } finally {
     $("t-go").disabled = false; $("t-go").textContent = "Compare stations";
@@ -166,9 +214,36 @@ function viaUrl(c) {
   return navUrl(c.s, pref); // Waze and Apple Maps can't add a stop by link: go to the station
 }
 
+// What the journey itself costs in fuel: at today's prices, and at your own recent cost per mile.
+function journeyCard(rows, ctx) {
+  if (ctx.abMi == null) return "";
+  const miles = ctx.abMi * (ctx.ret ? 2 : 1), mins = ctx.abMin * (ctx.ret ? 2 : 1);
+  const litresNeeded = (miles * LITRES_PER_UK_GALLON) / ctx.mpg;
+  const price = rows.length ? rows[0].price : null; // best price for you on the route
+  const atPump = price != null ? (litresNeeded * price) / 100 : null;
+  const ppm = ctx.vstats && ctx.vstats.recent.ppm;
+  const fromLog = ppm ? (miles * ppm) / 100 : null;
+  const who = ctx.vehicle ? `your ${esc(ctx.vehicle)} (${ctx.mpg.toFixed(1)} mpg)` : `a car doing ${ctx.mpg} mpg`;
+  return `<div class="card journey">
+      <p class="small muted" style="margin:0">Journey ${ctx.ret ? "there and back" : "one way"}: ${miles.toFixed(1)} mi, about
+        ${mins >= 90 ? `${Math.floor(mins / 60)} h ${Math.round(mins % 60)} min` : `${Math.round(mins)} min`}</p>
+      <div class="tiles">
+        <div class="tile"><span>Fuel needed</span><b>${litresNeeded.toFixed(1)} L</b></div>
+        ${atPump != null ? `<div class="tile"><span>At today's prices</span><b>${gbp(atPump)}</b></div>` : ""}
+        ${fromLog != null ? `<div class="tile"><span>At your usual ${ppm.toFixed(1)}p/mile</span><b>${gbp(fromLog)}</b></div>` : ""}
+      </div>
+      <p class="small muted" style="margin:0">For ${who}${price != null ? `, buying at ${price.toFixed(1)}p/L (the best price for you on the route)` : ""}.
+        ${fromLog != null ? `The second figure uses what you actually paid per mile over your last ${ctx.vstats.recent.n} fill-ups.` : ""}</p>
+    </div>`;
+}
+
 function renderTrip() {
   const rows = T.rows, ctx = T.ctx, out = $("t-result");
-  if (!rows || !rows.length) { out.innerHTML = `<div class="card empty">No route found to any station.</div>`; return; }
+  if (!rows || !rows.length) {
+    out.innerHTML = journeyCard([], ctx) + `<div class="card empty">No stations selling ${esc(shortFuel(ctx.fuel).toLowerCase())}
+      within ${ctx.corridor} mi of the route. Try a wider search or add a station by name.</div>`;
+    return;
+  }
   const best = rows[0];
   const lines = [];
   // Your picks head to head (e.g. Shell Banbury vs Esso Ermont Way)
@@ -192,7 +267,7 @@ function renderTrip() {
   for (const c of ctx.missing) lines.push(`${esc(stationTitle(c.s))} doesn't list ${esc(shortFuel(ctx.fuel).toLowerCase())}.`);
 
   const shown = T.showAll ? rows : rows.slice(0, 10);
-  out.innerHTML = `
+  out.innerHTML = journeyCard(rows, ctx) + `
     <div class="card trip-best">
       <p class="small muted" style="margin:0">Best for ${ctx.litres} L of ${esc(shortFuel(ctx.fuel).toLowerCase())} on your
         ${ctx.abMi.toFixed(1)} mi, ${Math.round(ctx.abMin)} min trip</p>
@@ -229,6 +304,8 @@ function renderTrip() {
 
 // ---------------------------------------------------------------- events
 $("t-go").addEventListener("click", compareTrip);
+$("t-vehicle").addEventListener("change", () => { applyVehicle(true); saveTripPrefs(); });
+$("t-return").addEventListener("change", () => { saveTripPrefs(); if (T.rows) { T.ctx.ret = $("t-return").checked; renderTrip(); } });
 for (const id of ["t-from", "t-to"]) $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") compareTrip(); });
 $("t-add").addEventListener("input", suggestStations);
 $("t-suggest").addEventListener("click", (e) => {

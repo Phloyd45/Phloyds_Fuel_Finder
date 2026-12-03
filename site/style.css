@@ -330,3 +330,4 @@ body:not(.friend-mode) .friend-only { display: none !important; }
 #lg-form .lbl > input { flex: 1; min-width: 0; }
 .tabs .tab { white-space: nowrap; font-size: .9rem; }
 @media (max-width: 380px) { .tabs .tab { font-size: .82rem; } }
+.journey .tiles { margin: 8px 0; }

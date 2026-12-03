@@ -31,7 +31,10 @@ care about. Prices come from the UK Government **Fuel Finder** API.
 how many litres you'll buy and your car's mpg. It ranks stations near the route (plus any
 you pin by name) by total cost: the fuel you buy plus the fuel burned on the detour, at
 your discounted price. Road distances come from the free OSRM routing service
-(OpenStreetMap); if it's unavailable, distances are estimated and flagged.
+(OpenStreetMap); if it's unavailable, distances are estimated and flagged. Pick a vehicle
+from your Log and it uses that vehicle's real MPG (last 10 fill-ups), then shows the
+journey's fuel and cost (one way or return) at today's prices and at your own recent
+pence per mile.
 
 **Log tab (fuel log):** record each fill-up (date, vehicle, miles since the last fill,
 amount, litres and optionally the UK Fuels amount or price per litre). It works out PPL,
