@@ -92,9 +92,9 @@ function calc(e) {
   r.mpg = e.l > 0 && e.mi > 0 ? e.mi / (e.l / GAL) : null;
   r.ppm = e.mi > 0 ? (e.amt * 100) / e.mi : null;
   const hasU = e.ukf != null && e.ukf !== "";
-  r.diff = hasU ? e.amt - e.ukf : null;
+  r.diff = hasU ? e.ukf - e.amt : null; // as in your spreadsheet: negative = UK Fuels was cheaper
   r.uppl = hasU && e.l > 0 ? (e.ukf * 100) / e.l : null;
-  r.dppl = r.ppl != null && r.uppl != null ? r.ppl - r.uppl : null;
+  r.dppl = r.ppl != null && r.uppl != null ? r.uppl - r.ppl : null;
   r.uppm = hasU && e.mi > 0 ? (e.ukf * 100) / e.mi : null;
   return r;
 }
@@ -167,7 +167,7 @@ function renderLog() {
   $("lg-summary").innerHTML = rows.length ? [
     ["Fill-ups", rows.length], ["Miles", Math.round(t.mi).toLocaleString()], ["Spent", money(t.amt)],
     ["Average MPG", one(t.mpg) || "–"], ["Pence per mile", pen(t.ppm) || "–"],
-    ...(t.diff != null ? [[`Paid over UK Fuels (${t.ukfCount} fill-up${t.ukfCount === 1 ? "" : "s"})`, signed(t.diff, (v) => `£${v.toFixed(2)}`)]] : []),
+    ...(t.diff != null ? [[`UK Fuels difference (${t.ukfCount} fill-up${t.ukfCount === 1 ? "" : "s"})`, signed(t.diff, (v) => `£${v.toFixed(2)}`)]] : []),
   ].map(([k, v]) => `<div class="tile"><span>${k}</span><b>${v}</b></div>`).join("") : "";
   $("lg-table").innerHTML = rows.length ? `<table>
       <thead><tr>${COLS.map(([h]) => `<th>${h}</th>`).join("")}</tr></thead>
@@ -244,13 +244,16 @@ function deleteEntry() {
 }
 
 // ---------------------------------------------------------------- CSV
+// Export in the same layout as your spreadsheet: newest first, UK dates, money and per-litre/per-mile in £.
 function logCsv() {
-  const rows = visibleRows().reverse();
-  const head = ["Date", "Miles", "Amount", "Litres", "PPL", "MPG", "Pence Per mile", "Vehicle", "Difference",
+  const rows = visibleRows();
+  const head = ["Date", "Miles", "Amount", "litres", "PPL", "MPG", "Pence Per mile", "Vehicle", "Difference",
     "UKF (UK Fuels) Amount", "UKF PPL", "Difference PPL", "UKF PPM"];
-  const f2 = (v) => (v == null ? "" : v.toFixed(2)), f1 = (v) => (v == null ? "" : v.toFixed(1));
-  const body = rows.map((r) => [r.d, f1(r.mi), f2(r.amt), f2(r.l), f1(r.ppl), f1(r.mpg), f1(r.ppm), r.v, f2(r.diff),
-    f2(r.ukf), f1(r.uppl), f1(r.dppl), f1(r.uppm)].map(csvEscape).join(","));
+  const gbp = (v) => (v == null ? "" : `${v < 0 ? "-" : ""}£${Math.abs(v).toFixed(2)}`);
+  const perL = (p) => (p == null ? "" : gbp(p / 100)); // pence -> £
+  const ukDate = (d) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
+  const body = rows.map((r) => [ukDate(r.d), r.mi.toFixed(1), gbp(r.amt), r.l.toFixed(2), perL(r.ppl), r.mpg == null ? "" : r.mpg.toFixed(2),
+    perL(r.ppm), r.v, gbp(r.diff), gbp(r.ukf), perL(r.uppl), perL(r.dppl), perL(r.uppm)].map(csvEscape).join(","));
   return [head.join(","), ...body].join("\n") + "\n";
 }
 
@@ -280,21 +283,33 @@ function parseDate(s) {
 
 async function importCsv(file) {
   const rows = parseCsv(await file.text());
-  if (rows.length < 2) return toast("That file has no rows to import.");
-  const head = rows[0].map((h) => h.toLowerCase().replace(/[^a-z]/g, ""));
-  const col = (...names) => head.findIndex((h) => names.includes(h));
-  const ci = { d: col("date"), mi: col("miles", "mileage"), amt: col("amount", "cost", "total"), l: col("litres", "liters"),
-    v: col("vehicle", "car", "reg"), ukf: col("ukfukfuelsamount", "ukfamount", "ukfuelsamount"), uppl: col("ukfppl") };
+  if (!rows.length) return toast("That file has no rows to import.");
+  let ci, body;
+  if (parseDate(rows[0][0] || "")) {
+    // No header row: your spreadsheet's order (Date, Miles, Amount, Litres, PPL, MPG, PPM, Vehicle,
+    // Difference, UKF Amount, UKF PPL, Difference PPL, UKF PPM)
+    ci = { d: 0, mi: 1, amt: 2, l: 3, v: 7, ukf: 9, uppl: 10 };
+    body = rows;
+  } else {
+    const head = rows[0].map((h) => h.toLowerCase().replace(/[^a-z]/g, ""));
+    const col = (...names) => head.findIndex((h) => names.includes(h));
+    ci = { d: col("date"), mi: col("miles", "mileage"), amt: col("amount", "cost", "total"), l: col("litres", "liters"),
+      v: col("vehicle", "car", "reg"), ukf: col("ukfukfuelsamount", "ukfamount", "ukfuelsamount"), uppl: col("ukfppl") };
+    body = rows.slice(1);
+  }
   if (ci.d < 0 || ci.l < 0 || ci.amt < 0) return toast("Couldn't find Date, Amount and Litres columns in that file.", 6000);
   const n = (s) => { const v = parseFloat(String(s ?? "").replace(/[£,p\s]/g, "")); return isFinite(v) ? v : null; };
   const existing = new Set(Object.values(LG.entries).filter((e) => !e.del).map((e) => `${e.d}|${e.v}|${e.l}|${e.amt}`));
   const added = []; let skipped = 0;
-  for (const r of rows.slice(1)) {
+  for (const r of body) {
     const d = parseDate(r[ci.d] || ""), l = n(r[ci.l]), amt = n(r[ci.amt]);
     if (!d || !(l > 0) || amt == null) { skipped++; continue; }
     const e = { id: newId(), u: Date.now(), d, v: ci.v >= 0 ? String(r[ci.v] || "").trim().slice(0, 30) : "", mi: ci.mi >= 0 ? n(r[ci.mi]) || 0 : 0, amt, l };
     let ukf = ci.ukf >= 0 ? n(r[ci.ukf]) : null;
-    if (ukf == null && ci.uppl >= 0 && n(r[ci.uppl]) != null) ukf = Math.round(n(r[ci.uppl]) * l) / 100;
+    if (ukf == null && ci.uppl >= 0 && n(r[ci.uppl]) != null) {
+      const ppl = n(r[ci.uppl]) < 10 ? n(r[ci.uppl]) * 100 : n(r[ci.uppl]); // £1.42 or 142p
+      ukf = Math.round(ppl * l) / 100;
+    }
     if (ukf != null) e.ukf = ukf;
     const k = `${e.d}|${e.v}|${e.l}|${e.amt}`;
     if (existing.has(k)) { skipped++; continue; }

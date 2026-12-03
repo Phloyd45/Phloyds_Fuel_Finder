@@ -40,6 +40,9 @@ mile, with totals, a vehicle filter and CSV export/import (your spreadsheet's co
 names are recognised). Entries are saved on the device and, once you tap *Turn on sync*
 and Save, synced through the server's encrypted inbox (`fuelwatch-data/logs.json`), so
 they come back on a new phone (*Link another device*). Friends get their own private log.
+Difference and Difference PPL follow the spreadsheet: UK Fuels minus pump, so negative means UK
+Fuels was cheaper. Import accepts files with or without a header row; Export uses the
+spreadsheet layout (UK dates, values in £).
 
 **My fuel discounts** (in *My alerts*): add loyalty discounts as pence off per litre,
 a fixed price inc VAT, or a fixed price ex VAT (20% VAT is added), optionally with a
