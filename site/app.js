@@ -280,6 +280,27 @@ function filtered() {
   return out;
 }
 
+// Driving directions in Google Maps (opens the Google Maps app on Android and iPhone).
+function navUrl(s) {
+  return `https://www.google.com/maps/dir/?api=1&destination=${s.y},${s.x}&travelmode=driving`;
+}
+
+// Switch to the map, zoom in on a station and open its card there.
+function gotoStation(id) {
+  const s = S.byId.get(id);
+  if (!s || s.y == null) return;
+  if ($("tab-search").hidden) document.querySelector('.tab[data-tab="search"]').click();
+  S.focusId = id;
+  if (S.view !== "map") setView("map"); else renderMap();
+  if (!S.map) return;
+  let m = S.markers && S.markers.get(id);
+  if (!m) m = addPin({ s, d: null }, $("fuel").value, activeRules(), "mid"); // not in the current search
+  // Jump without animation so the popup can pan itself fully into view.
+  S.map.setView([s.y, s.x], Math.max(S.map.getZoom(), 15), { animate: false });
+  m.openPopup();
+  $("map").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
 function stationCard({ s, d }, best, fuel) {
   const rules = activeRules();
   const saved = S.wl.stations.includes(s.i);
@@ -299,7 +320,12 @@ function stationCard({ s, d }, best, fuel) {
     s.s ? "<span>Supermarket</span>" : "",
     s.m ? "<span>Motorway</span>" : "",
     s.c ? `<span class="closed">Temporarily closed</span>` : "",
-    typeof hasHistory === "function" && hasHistory(s.i) ? `<button class="hist-btn" data-hist="${esc(s.i)}">📈 History</button>` : "",
+  ].join("");
+  const located = s.y != null && s.x != null;
+  const actions = [
+    located ? `<button class="act act-map" data-goto="${esc(s.i)}">🗺 Map</button>` : "",
+    located ? `<a class="act" href="${esc(navUrl(s))}" target="_blank" rel="noopener">🧭 Navigate</a>` : "",
+    typeof hasHistory === "function" && hasHistory(s.i) ? `<button class="act" data-hist="${esc(s.i)}">📈 History</button>` : "",
   ].join("");
   return `<article class="st">
     <div><div class="st-name">${esc(s.n || s.b)}</div>${brand}</div>
@@ -307,6 +333,7 @@ function stationCard({ s, d }, best, fuel) {
     <div class="st-addr">${esc([s.a, s.t, s.p].filter(Boolean).join(", "))}</div>
     <div class="st-tags">${tags}</div>
     <div class="prices">${prices}</div>
+    ${actions ? `<div class="st-actions">${actions}</div>` : ""}
   </article>`;
 }
 
@@ -401,6 +428,22 @@ function setView(view) {
   renderResults();
 }
 
+function addPin(it, fuel, rules, band, price) {
+  const p = price === undefined ? myPrice(it.s, fuel, rules) : price;
+  const fav = S.wl.stations.includes(it.s.i) ? " fav" : "";
+  const icon = L.divIcon({
+    className: `pin-wrap${it.s.i === S.focusId ? " focus" : ""}`,
+    html: `<span class="pin ${p == null ? "none" : band}${fav}">${band === "stale" ? "⚠ " : ""}${p == null ? "–" : p.toFixed(1)}</span>`,
+    iconSize: [56, 28], iconAnchor: [28, 28], popupAnchor: [0, -26],
+  });
+  const m = L.marker([it.s.y, it.s.x], { icon, title: it.s.n || it.s.b,
+    zIndexOffset: it.s.i === S.focusId ? 2000 : band === "low" ? 1000 : 0 })
+    .bindPopup(() => stationCard(it, {}, fuel), { maxWidth: 300, minWidth: 220, autoPanPadding: [16, 16] })
+    .addTo(S.pins);
+  S.markers.set(it.s.i, m);
+  return m;
+}
+
 function renderMap() {
   const note = $("map-note");
   if (typeof L === "undefined") {
@@ -418,6 +461,7 @@ function renderMap() {
   }
   S.map.invalidateSize();
   S.pins.clearLayers();
+  S.markers = new Map();
 
   const fuel = $("fuel").value;
   const all = (S.lastItems || []).filter((it) => it.s.y != null);
@@ -432,15 +476,7 @@ function renderMap() {
     const p = mine.get(it);
     const stale = p != null && isStale(it.s.f[fuel][1]);
     const band = p == null ? "none" : prices.length < 3 || lo === hi ? "mid" : p <= lo ? "low" : p >= hi ? "high" : "mid";
-    const fav = S.wl.stations.includes(it.s.i) ? " fav" : "";
-    const icon = L.divIcon({
-      className: "pin-wrap",
-      html: `<span class="pin ${stale ? "stale" : band}${fav}">${stale ? "⚠ " : ""}${p == null ? "–" : p.toFixed(1)}</span>`,
-      iconSize: [56, 28], iconAnchor: [28, 28], popupAnchor: [0, -26],
-    });
-    L.marker([it.s.y, it.s.x], { icon, title: it.s.n || it.s.b, zIndexOffset: band === "low" ? 1000 : 0 })
-      .bindPopup(() => stationCard(it, {}, fuel), { maxWidth: 300, minWidth: 220 })
-      .addTo(S.pins);
+    addPin(it, fuel, rules, stale ? "stale" : band, p);
   }
   if (S.near) {
     L.circleMarker([S.near.lat, S.near.lon], { radius: 7, color: "#fff", weight: 2, fillColor: "#2563eb", fillOpacity: 1 })
@@ -764,6 +800,7 @@ function wire() {
 
   document.addEventListener("click", (e) => {
     const b = e.target.closest(".star"); if (b) toggleStation(b.dataset.id);
+    const g = e.target.closest("[data-goto]"); if (g) gotoStation(g.dataset.goto);
   });
   $("alert-search").addEventListener("click", alertForSearch);
 

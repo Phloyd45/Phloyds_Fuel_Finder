@@ -269,3 +269,13 @@ body:not(.friend-mode) .friend-only { display: none !important; }
 #f-ntfy { flex: 1; }
 #f-status .ok { color: var(--good); font-weight: 600; }
 #invite-link { width: 100%; font-size: .85rem; }
+
+/* Station actions: show on map, navigate, history */
+.st-actions { grid-column: 1 / -1; display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.act { display: inline-flex; align-items: center; gap: 4px; padding: 5px 10px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--card); color: var(--accent); font: inherit; font-size: .82rem;
+  font-weight: 600; text-decoration: none; cursor: pointer; }
+.act:hover { border-color: var(--accent); }
+.leaflet-popup-content .act-map { display: none; }          /* already on the map */
+.leaflet-popup-content .act { background: transparent; }
+.pin-wrap.focus .pin { outline: 3px solid var(--accent); outline-offset: 1px; transform: scale(1.15); }
