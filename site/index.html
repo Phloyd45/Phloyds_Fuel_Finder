@@ -193,6 +193,14 @@
       <p class="small"><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Create a token on GitHub ↗</a></p>
       <input id="token" type="password" placeholder="github_pat_…" autocomplete="off">
       </div>
+      <label class="lbl">Navigate with
+        <select id="nav-app">
+          <option value="google">Google Maps</option>
+          <option value="waze">Waze</option>
+          <option value="apple">Apple Maps</option>
+          <option value="ask">Ask each time</option>
+        </select>
+      </label>
       <p class="small"><button class="btn ghost" value="forget">Lock this device</button>
         <span class="muted">Forgets the site password here.</span></p>
       <div class="row between">
@@ -220,6 +228,14 @@
       </div>
       <div class="hist-table" id="hist-table"></div>
     </div>
+  </dialog>
+
+  <dialog id="nav-choose">
+    <form method="dialog" class="dlg">
+      <h2>Directions to <span id="nav-dest"></span></h2>
+      <div class="nav-links" id="nav-links"></div>
+      <button class="btn ghost" value="cancel">Cancel</button>
+    </form>
   </dialog>
 
   <dialog id="invite">

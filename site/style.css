@@ -279,3 +279,5 @@ body:not(.friend-mode) .friend-only { display: none !important; }
 .leaflet-popup-content .act-map { display: none; }          /* already on the map */
 .leaflet-popup-content .act { background: transparent; }
 .pin-wrap.focus .pin { outline: 3px solid var(--accent); outline-offset: 1px; transform: scale(1.15); }
+.nav-links { display: grid; gap: 8px; }
+.nav-links .btn { text-align: center; padding: 10px; }

@@ -281,8 +281,27 @@ function filtered() {
 }
 
 // Driving directions in Google Maps (opens the Google Maps app on Android and iPhone).
-function navUrl(s) {
-  return `https://www.google.com/maps/dir/?api=1&destination=${s.y},${s.x}&travelmode=driving`;
+// Driving directions in the navigation app chosen on this device (⚙︎ Settings).
+const NAV_APPS = {
+  google: { name: "Google Maps", url: (s) => `https://www.google.com/maps/dir/?api=1&destination=${s.y},${s.x}&travelmode=driving` },
+  waze: { name: "Waze", url: (s) => `https://waze.com/ul?ll=${s.y},${s.x}&navigate=yes` },
+  apple: { name: "Apple Maps", url: (s) => `https://maps.apple.com/?daddr=${s.y},${s.x}&dirflg=d` },
+};
+const navPref = () => { const v = store.get("nav_app"); return v === "ask" || NAV_APPS[v] ? v : "google"; };
+function navUrl(s, app) { return NAV_APPS[app || navPref()].url(s); }
+
+function navButton(s) {
+  const pref = navPref();
+  if (pref === "ask") return `<button class="act" data-nav="${esc(s.i)}">🧭 Navigate</button>`;
+  return `<a class="act" href="${esc(navUrl(s, pref))}" target="_blank" rel="noopener" title="Directions in ${esc(NAV_APPS[pref].name)}">🧭 Navigate</a>`;
+}
+
+function chooseNav(id) {
+  const s = S.byId.get(id); if (!s) return;
+  $("nav-dest").textContent = s.n || s.b || "this station";
+  $("nav-links").innerHTML = Object.entries(NAV_APPS).map(([k, a]) =>
+    `<a class="btn ghost" href="${esc(a.url(s))}" target="_blank" rel="noopener" data-close-nav>${esc(a.name)}</a>`).join("");
+  $("nav-choose").showModal();
 }
 
 // Switch to the map, zoom in on a station and open its card there.
@@ -324,7 +343,7 @@ function stationCard({ s, d }, best, fuel) {
   const located = s.y != null && s.x != null;
   const actions = [
     located ? `<button class="act act-map" data-goto="${esc(s.i)}">🗺 Map</button>` : "",
-    located ? `<a class="act" href="${esc(navUrl(s))}" target="_blank" rel="noopener">🧭 Navigate</a>` : "",
+    located ? navButton(s) : "",
     typeof hasHistory === "function" && hasHistory(s.i) ? `<button class="act" data-hist="${esc(s.i)}">📈 History</button>` : "",
   ].join("");
   return `<article class="st">
@@ -801,6 +820,8 @@ function wire() {
   document.addEventListener("click", (e) => {
     const b = e.target.closest(".star"); if (b) toggleStation(b.dataset.id);
     const g = e.target.closest("[data-goto]"); if (g) gotoStation(g.dataset.goto);
+    const n = e.target.closest("[data-nav]"); if (n) chooseNav(n.dataset.nav);
+    if (e.target.closest("[data-close-nav]")) $("nav-choose").close();
   });
   $("alert-search").addEventListener("click", alertForSearch);
 
@@ -873,6 +894,13 @@ function wire() {
 
   // Settings
   $("settings-btn").addEventListener("click", () => { $("token").value = store.get("gh_token") || ""; $("settings").showModal(); });
+  $("nav-app").value = navPref();
+  $("nav-app").addEventListener("change", (e) => {
+    store.set("nav_app", e.target.value);
+    renderResults(); renderAlerts();
+    if (S.map) S.map.closePopup();
+    toast(e.target.value === "ask" ? "Navigate will ask which app to use." : `Navigate will open ${NAV_APPS[e.target.value].name}.`);
+  });
   $("settings").addEventListener("close", () => {
     const v = $("settings").returnValue;
     if (v === "save") { store.set("gh_token", $("token").value.trim() || null); toast("Token saved in this browser."); }
