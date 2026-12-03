@@ -22,6 +22,7 @@
     </div>
     <nav class="tabs" role="tablist">
       <button role="tab" class="tab active" data-tab="search" aria-selected="true">Search</button>
+      <button role="tab" class="tab" data-tab="trip" aria-selected="false">Trip</button>
       <button role="tab" class="tab" data-tab="alerts" aria-selected="false">My alerts <span class="badge" id="alert-count">0</span></button>
     </nav>
   </header>
@@ -167,6 +168,35 @@
         <div id="saved" class="results compact"></div>
       </div>
     </section>
+    <!-- TRIP: is a detour for cheaper fuel worth it? -->
+    <section id="tab-trip" class="panel" hidden>
+      <div class="card controls">
+        <h2>Is the detour worth it?</h2>
+        <p class="muted small">Compares the total cost of filling up at each station on a journey: the fuel you buy,
+          plus the fuel burned driving out of your way to get there.</p>
+        <div class="row">
+          <input id="t-from" type="text" placeholder="From postcode" autocomplete="postal-code">
+          <button class="btn ghost" id="t-locate" type="button" title="Use my location">📍</button>
+        </div>
+        <input id="t-to" type="text" placeholder="To postcode" autocomplete="off">
+        <div class="trip-grid">
+          <label class="lbl">Fuel <select id="t-fuel"></select></label>
+          <label class="lbl">Buying <input id="t-litres" type="number" min="1" max="200" step="1" inputmode="numeric"> litres</label>
+          <label class="lbl">Car <input id="t-mpg" type="number" min="5" max="150" step="1" inputmode="numeric"> mpg</label>
+          <label class="lbl">Search within <select id="t-corridor">
+            <option value="1">1 mi</option><option value="2">2 mi</option><option value="3">3 mi</option><option value="5">5 mi</option>
+          </select> of the route</label>
+        </div>
+        <div>
+          <input id="t-add" type="search" placeholder="Also compare a station, e.g. Shell Banbury" autocomplete="off">
+          <div class="chips" id="t-suggest"></div>
+          <div class="chips" id="t-pinned"></div>
+        </div>
+        <button class="btn primary" id="t-go" type="button">Compare stations</button>
+        <p class="error" id="t-error" hidden></p>
+      </div>
+      <div id="t-result"></div>
+    </section>
   </main>
 
   <footer class="credit">Fuel price data from the UK Government Fuel Finder service under the
@@ -284,5 +314,6 @@
   <script src="app.js"></script>
   <script src="history.js"></script>
   <script src="friends.js"></script>
+  <script src="trip.js"></script>
 </body>
 </html>

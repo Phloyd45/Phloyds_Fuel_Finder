@@ -235,12 +235,21 @@ def fuel_name(code: str) -> str:
     return FUEL_NAMES.get(code.upper(), code)
 
 
+KEEP_UPPER = {"JET", "EG", "UK", "BP"}
+STREET_ABBR = {"ST", "RD", "DR", "LN", "SQ", "CT", "PL", "CL", "GR", "GDNS", "CRES", "MT", "NR"}
+
+
 def nice_case(s: str) -> str:
     if not s:
         return s
     if s.isupper() or s.islower():
-        return " ".join(w if len(w) <= 3 and w.isupper() and w.isalpha() and w not in ("THE", "AND") else w.capitalize()
-                        for w in s.split())
+        # Keep acronyms (BP, MFG, JET) and road numbers (M40, A41) in capitals; title-case the rest.
+        def keep(w):
+            if w.upper() in STREET_ABBR:
+                return False
+            return any(ch.isdigit() for ch in w) or (w.isalpha() and len(w) <= 3 and
+                                                      (not set(w.upper()) & set("AEIOU") or w.upper() in KEEP_UPPER))
+        return " ".join(w.upper() if keep(w) else w.capitalize() for w in s.split())
     return s
 
 
@@ -581,7 +590,7 @@ def build_site(out_dir: Path, all_stations: list[dict], price_rows: list[dict], 
     version = hashlib.sha1(b"".join(f.read_bytes() for f in sorted(SITE_SRC.rglob("*")) if f.is_file())).hexdigest()[:10]
     index = out_dir / "index.html"
     html = index.read_text()
-    for name in ("app.js", "history.js", "friends.js", "style.css"):
+    for name in ("app.js", "history.js", "friends.js", "trip.js", "style.css"):
         html = html.replace(f'"{name}"', f'"{name}?v={version}"')
     index.write_text(html)
     prices = parse_prices(price_rows)

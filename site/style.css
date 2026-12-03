@@ -281,3 +281,26 @@ body:not(.friend-mode) .friend-only { display: none !important; }
 .pin-wrap.focus .pin { outline: 3px solid var(--accent); outline-offset: 1px; transform: scale(1.15); }
 .nav-links { display: grid; gap: 8px; }
 .nav-links .btn { text-align: center; padding: 10px; }
+
+/* Trip: is the detour worth it? */
+.tabs .tab { font-size: .95rem; }
+.trip-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
+.trip-grid .lbl { flex-wrap: wrap; }
+.trip-grid input[type=number] { width: 72px; }
+@media (max-width: 420px) { .trip-grid { grid-template-columns: 1fr; } }
+.trip-best { border-color: var(--good); }
+.trip-total { margin: 4px 0; font-size: 1.05rem; }
+.trip-total b { font-size: 1.4rem; color: var(--good); }
+.trip-notes { margin: 8px 0 0; padding-left: 18px; font-size: .9rem; display: grid; gap: 4px; }
+.trip-table { display: grid; gap: 0; font-size: .86rem; }
+.trip-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 10px; align-items: start;
+  padding: 8px 4px; border-bottom: 1px solid var(--line); }
+.trip-row.head { color: var(--muted); font-weight: 600; font-size: .78rem; padding-top: 0; }
+.trip-row.best { background: var(--good-soft); border-radius: 8px; }
+.trip-row > span { min-width: 0; overflow-wrap: anywhere; }
+.trip-row .good { color: var(--good); font-weight: 600; }
+.trip-row .worse { color: var(--muted); font-weight: 600; }
+#t-suggest, #t-pinned { margin-top: 6px; }
+#t-add { width: 100%; }
+.trip-row .num { white-space: nowrap; text-align: right; }
+.trip-row.head span:not(:first-child) { text-align: right; }

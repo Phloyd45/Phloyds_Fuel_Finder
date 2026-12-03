@@ -27,6 +27,12 @@ care about. Prices come from the UK Government **Fuel Finder** API.
 - Tap **🔔 Alert me for this search** to get alerts for every station in that
   area and those brands.
 
+**Trip tab (is the detour worth it?):** enter where you're going from and to, the fuel,
+how many litres you'll buy and your car's mpg. It ranks stations near the route (plus any
+you pin by name) by total cost: the fuel you buy plus the fuel burned on the detour, at
+your discounted price. Road distances come from the free OSRM routing service
+(OpenStreetMap); if it's unavailable, distances are estimated and flagged.
+
 **My fuel discounts** (in *My alerts*): add loyalty discounts as pence off per litre,
 a fixed price inc VAT, or a fixed price ex VAT (20% VAT is added), optionally with a
 last day for weekly offers. Search, the map

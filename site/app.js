@@ -174,6 +174,7 @@ async function load() {
   restoreSearch();
   renderBrandChips();
   renderAlerts();
+  if (!$("tab-trip").hidden) renderTripForm();
   if (S.friend) {
     $("updated").textContent += ` · ${S.friend.name}'s alerts`;
     if (S.justJoined) {
@@ -777,8 +778,8 @@ async function save() {
 function wire() {
   document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => {
     document.querySelectorAll(".tab").forEach((x) => { x.classList.toggle("active", x === t); x.setAttribute("aria-selected", x === t); });
-    $("tab-search").hidden = t.dataset.tab !== "search";
-    $("tab-alerts").hidden = t.dataset.tab !== "alerts";
+    document.querySelectorAll(".panel").forEach((p) => { p.hidden = p.id !== `tab-${t.dataset.tab}`; });
+    if (t.dataset.tab === "trip" && typeof renderTripForm === "function") renderTripForm();
     store.set("tab", t.dataset.tab);
     window.scrollTo(0, 0);
   }));
@@ -913,7 +914,7 @@ function wire() {
   });
 
   const tab = store.get("tab");
-  if (tab === "alerts") document.querySelector('.tab[data-tab="alerts"]').click();
+  if (tab === "alerts" || tab === "trip") document.querySelector(`.tab[data-tab="${tab}"]`).click();
 }
 
 // Start once every script (history.js, friends.js) has loaded.
